@@ -296,15 +296,15 @@ class AppPreferences {
     }
   )
 
-  val virtualOfficeMyStatus: SharedPreference<String> = mkStrPreference(SHARED_PREFS_VIRTUAL_OFFICE_MY_STATUS, "online")
-  val virtualOfficeMyNote: SharedPreference<String> = mkStrPreference(SHARED_PREFS_VIRTUAL_OFFICE_MY_NOTE, "")
+  val virtualOfficeMyStatus: SharedPreference<String?> = mkStrPreference(SHARED_PREFS_VIRTUAL_OFFICE_MY_STATUS, "online")
+  val virtualOfficeMyNote: SharedPreference<String?> = mkStrPreference(SHARED_PREFS_VIRTUAL_OFFICE_MY_NOTE, "")
   val virtualOfficeTeamGroupId: SharedPreference<Long?> = SharedPreference(
     get = fun(): Long? {
-      val raw = settings.getString(SHARED_PREFS_VIRTUAL_OFFICE_TEAM_GROUP_ID, null)
-      return raw?.toLongOrNull()
+      val raw = settings.getString(SHARED_PREFS_VIRTUAL_OFFICE_TEAM_GROUP_ID, "")
+      return raw.toLongOrNull()
     },
     set = fun(value: Long?) {
-      settings.putString(SHARED_PREFS_VIRTUAL_OFFICE_TEAM_GROUP_ID, value?.toString())
+      settings.putString(SHARED_PREFS_VIRTUAL_OFFICE_TEAM_GROUP_ID, value?.toString() ?: "")
     }
   )
 
