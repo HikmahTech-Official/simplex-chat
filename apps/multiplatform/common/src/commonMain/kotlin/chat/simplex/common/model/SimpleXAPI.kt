@@ -282,6 +282,20 @@ class AppPreferences {
   val showDeleteContactNotice = mkBoolPreference(SHARED_PREFS_SHOW_DELETE_CONTACT_NOTICE, true)
   val showSentViaProxy = mkBoolPreference(SHARED_PREFS_SHOW_SENT_VIA_RPOXY, false)
 
+  val savedQuickReplies: SharedPreference<List<String>> = SharedPreference(
+    get = fun(): List<String> {
+      val raw = settings.getString(SHARED_PREFS_SAVED_QUICK_REPLIES, "[]")
+      return try {
+        json.decodeFromString(ListSerializer(String.serializer()), raw)
+      } catch (_: Throwable) {
+        emptyList()
+      }
+    },
+    set = fun(value: List<String>) {
+      settings.putString(SHARED_PREFS_SAVED_QUICK_REPLIES, json.encodeToString(ListSerializer(String.serializer()), value))
+    }
+  )
+
 
   val iosCallKitEnabled = mkBoolPreference(SHARED_PREFS_IOS_CALL_KIT_ENABLED, true)
   val iosCallKitCallsInRecents = mkBoolPreference(SHARED_PREFS_IOS_CALL_KIT_CALLS_IN_RECENTS, false)
@@ -544,6 +558,7 @@ class AppPreferences {
     private const val SHARED_PREFS_SHOW_DELETE_CONVERSATION_NOTICE = "showDeleteConversationNotice"
     private const val SHARED_PREFS_SHOW_DELETE_CONTACT_NOTICE = "showDeleteContactNotice"
     private const val SHARED_PREFS_SHOW_SENT_VIA_RPOXY = "showSentViaProxy"
+    private const val SHARED_PREFS_SAVED_QUICK_REPLIES = "SavedQuickReplies"
 
     private const val SHARED_PREFS_IOS_CALL_KIT_ENABLED = "iOSCallKitEnabled"
     private const val SHARED_PREFS_IOS_CALL_KIT_CALLS_IN_RECENTS = "iOSCallKitCallsInRecents"

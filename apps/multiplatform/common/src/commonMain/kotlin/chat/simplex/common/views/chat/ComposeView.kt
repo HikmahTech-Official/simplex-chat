@@ -50,6 +50,8 @@ import kotlinx.serialization.*
 import kotlinx.serialization.descriptors.*
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import java.io.File
 import java.net.URI
 import java.nio.file.Files
@@ -1319,6 +1321,78 @@ fun ComposeView(
     if (!composeState.value.inProgress) onMessageChange(composeState.value.message.insertingEmoji(emoji))
   }
 
+  fun insertQuickReply(reply: String) {
+    if (composeState.value.inProgress) return
+    val current = composeState.value.message
+    val sep = when {
+      current.text.isEmpty() -> ""
+      current.text.endsWith(" ") || current.text.endsWith("\n") -> ""
+      else -> " "
+    }
+    val newText = current.text + sep + reply
+    onMessageChange(ComposeMessage(newText, TextRange(newText.length)))
+  }
+
+  fun saveCurrentMessageAsQuickReply() {
+    val text = composeState.value.message.text.trim()
+    if (text.isEmpty()) return
+    val prefs = chatModel.controller.appPrefs
+    val existing = prefs.savedQuickReplies.get()
+    if (existing.contains(text)) return
+    prefs.savedQuickReplies.set(existing + text)
+  }
+
+  fun deleteQuickReply(reply: String) {
+    val prefs = chatModel.controller.appPrefs
+    prefs.savedQuickReplies.set(prefs.savedQuickReplies.get().filterNot { it == reply })
+  }
+
+  fun showQuickRepliesMenu() {
+    val prefs = chatModel.controller.appPrefs
+    ModalManager.start.showModalCloseable { close ->
+      val replies = remember { mutableStateOf(prefs.savedQuickReplies.get()) }
+      ColumnWithScrollBar(Modifier.padding(bottom = DEFAULT_PADDING)) {
+        AppBarTitle(stringResource(MR.strings.quick_replies))
+        SectionView {
+          val currentText = composeState.value.message.text.trim()
+          if (currentText.isNotEmpty() && !replies.value.contains(currentText)) {
+            SectionItemView(click = {
+              saveCurrentMessageAsQuickReply()
+              replies.value = prefs.savedQuickReplies.get()
+              showToast(generalGetString(MR.strings.quick_reply_saved))
+            }) {
+              Icon(painterResource(MR.images.ic_add), contentDescription = null, tint = MaterialTheme.colors.primary)
+              Spacer(Modifier.width(DEFAULT_SPACE_AFTER_ICON))
+              Text(stringResource(MR.strings.save_current_message_as_quick_reply), color = MaterialTheme.colors.primary)
+            }
+            SectionDividerSpaced(maxTopPadding = false)
+          }
+          if (replies.value.isEmpty()) {
+            SectionTextFooter(generalGetString(MR.strings.no_quick_replies_yet))
+          } else {
+            replies.value.forEach { reply ->
+              SectionItemView(
+                click = {
+                  insertQuickReply(reply)
+                  close()
+                }
+              ) {
+                Text(reply, modifier = Modifier.weight(1f), maxLines = 2)
+                IconButton(onClick = {
+                  deleteQuickReply(reply)
+                  replies.value = prefs.savedQuickReplies.get()
+                }) {
+                  Icon(painterResource(MR.images.ic_delete), contentDescription = stringResource(MR.strings.delete_verb), tint = MaterialTheme.colors.secondary)
+                }
+              }
+            }
+          }
+        }
+        SectionTextFooter(generalGetString(MR.strings.quick_replies_hint))
+      }
+    }
+  }
+
   @Composable
   fun CommandsButton() {
     val commandsEnabled = chat.chatInfo.sendMsgEnabled && chat.chatInfo.menuCommands.isNotEmpty()
@@ -1372,6 +1446,23 @@ fun ComposeView(
   }
 
   @Composable
+  fun QuickRepliesButton() {
+    IconButton(
+      onClick = ::showQuickRepliesMenu,
+      enabled = sendMsgEnabled.value
+    ) {
+      Icon(
+        painterResource(MR.images.ic_edit_note),
+        contentDescription = stringResource(MR.strings.quick_replies),
+        tint = if (sendMsgEnabled.value) MaterialTheme.colors.primary else MaterialTheme.colors.secondary,
+        modifier = Modifier
+          .size(28.dp)
+          .clip(CircleShape)
+      )
+    }
+  }
+
+  @Composable
   fun ComposeActionButtons() {
     val cInfo = chat.chatInfo
     Row(
@@ -1386,6 +1477,7 @@ fun ComposeView(
       if (showAttachment) {
         AttachmentButton()
       }
+      QuickRepliesButton()
       ComposeEmojiButton(emojiPickerShown, emojiEnabled, ::onEmoji)
     }
   }
