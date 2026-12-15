@@ -296,6 +296,18 @@ class AppPreferences {
     }
   )
 
+  val virtualOfficeMyStatus: SharedPreference<String> = mkStrPreference(SHARED_PREFS_VIRTUAL_OFFICE_MY_STATUS, "online")
+  val virtualOfficeMyNote: SharedPreference<String> = mkStrPreference(SHARED_PREFS_VIRTUAL_OFFICE_MY_NOTE, "")
+  val virtualOfficeTeamGroupId: SharedPreference<Long?> = SharedPreference(
+    get = fun(): Long? {
+      val raw = settings.getString(SHARED_PREFS_VIRTUAL_OFFICE_TEAM_GROUP_ID, null)
+      return raw?.toLongOrNull()
+    },
+    set = fun(value: Long?) {
+      settings.putString(SHARED_PREFS_VIRTUAL_OFFICE_TEAM_GROUP_ID, value?.toString())
+    }
+  )
+
 
   val iosCallKitEnabled = mkBoolPreference(SHARED_PREFS_IOS_CALL_KIT_ENABLED, true)
   val iosCallKitCallsInRecents = mkBoolPreference(SHARED_PREFS_IOS_CALL_KIT_CALLS_IN_RECENTS, false)
@@ -559,6 +571,9 @@ class AppPreferences {
     private const val SHARED_PREFS_SHOW_DELETE_CONTACT_NOTICE = "showDeleteContactNotice"
     private const val SHARED_PREFS_SHOW_SENT_VIA_RPOXY = "showSentViaProxy"
     private const val SHARED_PREFS_SAVED_QUICK_REPLIES = "SavedQuickReplies"
+    private const val SHARED_PREFS_VIRTUAL_OFFICE_MY_STATUS = "VirtualOfficeMyStatus"
+    private const val SHARED_PREFS_VIRTUAL_OFFICE_MY_NOTE = "VirtualOfficeMyNote"
+    private const val SHARED_PREFS_VIRTUAL_OFFICE_TEAM_GROUP_ID = "VirtualOfficeTeamGroupId"
 
     private const val SHARED_PREFS_IOS_CALL_KIT_ENABLED = "iOSCallKitEnabled"
     private const val SHARED_PREFS_IOS_CALL_KIT_CALLS_IN_RECENTS = "iOSCallKitCallsInRecents"

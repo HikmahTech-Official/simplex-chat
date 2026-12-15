@@ -594,6 +594,21 @@ private fun ChatListToolbar(userPickerState: MutableStateFlow<AnimatedViewState>
       }
     }
 
+    barButtons.add {
+      IconButton(onClick = {
+        ModalManager.start.showModalCloseable { _ ->
+          VirtualOfficeView()
+        }
+      }) {
+        Icon(
+          painterResource(MR.images.ic_group),
+          stringResource(MR.strings.virtual_office),
+          tint = MaterialTheme.colors.secondary,
+          modifier = Modifier.size(26.dp)
+        )
+      }
+    }
+
     if (oneHandUI.value) {
       val sp16 = with(LocalDensity.current) { 16.sp.toDp() }
 

@@ -831,6 +831,26 @@
   <string name="quick_reply_type_message_to_save">Type a message first to save it as a quick reply</string>
   <string name="no_quick_replies_yet">No quick replies yet. Type a message and tap + to save it.</string>
   <string name="quick_replies_hint">Tap a saved reply to insert it into the message box.</string>
+
+  <!-- Virtual Office / presence (fork feature) -->
+  <string name="virtual_office">Virtual office</string>
+  <string name="your_status">Your status</string>
+  <string name="team_group">Team group</string>
+  <string name="team_members">Team members</string>
+  <string name="local_profiles">Local profiles</string>
+  <string name="status_note">Status note</string>
+  <string name="status_note_placeholder">What are you working on? (optional)</string>
+  <string name="virtual_office_status_footer">Your status is saved on this device (manual). Real online presence sharing is not enabled yet.</string>
+  <string name="virtual_office_group_footer">Pick a group to see team members. Member presence is shown as "unknown" until presence sharing is implemented.</string>
+  <string name="virtual_office_local_profiles_footer">Local SimpleX profiles on this device. "Active" means the profile is currently active in the app.</string>
+  <string name="virtual_office_members_footer">Honest status: this MVP does not fake live online presence. It shows your manual status and member connection/activity hints only.</string>
+  <string name="no_groups_found_for_virtual_office">No groups found. Join or create a team group first.</string>
+  <string name="no_local_profiles">No local profiles</string>
+  <string name="select_group_to_see_members">Select a team group to see members.</string>
+  <string name="no_members_found">No members found</string>
+  <string name="select_team_group">Select team group</string>
+  <string name="loading_team_members">Loading team members…</string>
+  <string name="refresh_verb">Refresh</string>
   <string name="disappearing_message">Disappearing message</string>
   <string name="send_disappearing_message">Send disappearing message</string>
   <string name="send_disappearing_message_30_seconds">30 seconds</string>
