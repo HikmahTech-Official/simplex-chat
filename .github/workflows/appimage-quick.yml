@@ -1,0 +1,72 @@
+name: appimage-quick
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/quick-replies]
+
+jobs:
+  appimage:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v3
+        with:
+          submodules: recursive
+
+      - name: Free disk space
+        run: ./scripts/ci/linux_util_free_space.sh
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          file: Dockerfile.build
+          tags: build/22.04:latest
+          build-args: |
+            TAG=22.04
+            HASH=sha256:5c8b2c0a6c745bc177669abfaa716b4bc57d58e2ea3882fb5da67f4d59e3dda5
+            GHC=9.6.3
+
+      - name: Start container
+        run: |
+          mkdir -p ~/.cabal
+          docker run -t -d \
+            --device /dev/fuse \
+            --cap-add SYS_ADMIN \
+            --security-opt apparmor:unconfined \
+            --name builder \
+            -e CABAL_DIR=/home/builder/.cabal \
+            -v ~/.cabal:/home/builder/.cabal \
+            -v ${{ github.workspace }}:/project \
+            build/22.04:latest
+
+      - name: Cache cabal store
+        uses: actions/cache@v4
+        with:
+          path: ~/.cabal/store
+          key: cabal-store-${{ runner.os }}-22.04-${{ hashFiles('cabal.project', 'simplex-chat.cabal') }}
+          restore-keys: |
+            cabal-store-${{ runner.os }}-22.04-
+
+      - name: Configure
+        run: docker exec -t -e projects="${{ github.workspace }}" builder sh -c 'cd /project && cabal clean && cabal update && ./scripts/simplex-chat-reproduce-builds.sh "$projects"'
+
+      - name: Build deps and lib
+        run: |
+          docker exec -t builder sh -c 'cd /project && cabal build --dependencies-only -j && mkdir -p apps/multiplatform/common/src/commonMain/cpp/desktop/libs/linux-x86_64'
+          docker exec -t builder sh -c 'cd /project && ./scripts/desktop/build-lib-linux.sh'
+
+      - name: Build AppImage
+        run: |
+          docker exec -t builder sh -c 'cd /project && export ASSETS_DIR=../../assets && scripts/desktop/make-appimage-linux.sh'
+
+      - name: Upload AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: simplex-desktop-x86_64-AppImage
+          path: apps/multiplatform/release/main/*imple*.AppImage
+          if-no-files-found: error
