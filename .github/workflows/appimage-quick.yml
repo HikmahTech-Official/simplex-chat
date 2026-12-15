@@ -3,7 +3,14 @@ name: appimage-quick
 on:
   workflow_dispatch:
   push:
-    branches: [feat/quick-replies]
+    branches: [feat/quick-replies, feat/virtual-office-presence]
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  image_cache: ghcr.io/${{ github.repository_owner }}/simplex-chat-build-cache:22.04-x86_64-ghc9.6.3
 
 jobs:
   appimage:
@@ -25,7 +32,19 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build build image
+      - name: Log in to GitHub Container Registry
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Compute image cache week
+        id: week
+        run: |
+          echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+          echo "previous=$(date -u -d '7 days ago' +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Build and cache Docker image
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -38,6 +57,13 @@ jobs:
             GHC=9.6.3
             USER_UID=${{ steps.ids.outputs.uid }}
             USER_GID=${{ steps.ids.outputs.gid }}
+          cache-from: |
+            type=gha
+            type=registry,ref=${{ env.image_cache }}-${{ steps.week.outputs.week }}
+            type=registry,ref=${{ env.image_cache }}-${{ steps.week.outputs.previous }}
+          cache-to: |
+            type=gha,mode=max
+            type=registry,ref=${{ env.image_cache }}-${{ steps.week.outputs.week }},mode=max
 
       - name: Start container
         run: |
@@ -59,6 +85,16 @@ jobs:
           key: cabal-store-${{ runner.os }}-22.04-${{ hashFiles('cabal.project', 'simplex-chat.cabal') }}
           restore-keys: |
             cabal-store-${{ runner.os }}-22.04-
+
+      - name: Cache dist-newstyle (Haskell build)
+        id: cache-dist
+        uses: actions/cache@v4
+        with:
+          path: dist-newstyle
+          key: dist-linux-x86_64-ghc9.6.3-${{ hashFiles('cabal.project', 'simplex-chat.cabal', 'package.yaml') }}-${{ hashFiles('src/**', 'libsimplex.dll.def') }}
+          restore-keys: |
+            dist-linux-x86_64-ghc9.6.3-${{ hashFiles('cabal.project', 'simplex-chat.cabal', 'package.yaml') }}-
+            dist-linux-x86_64-ghc9.6.3-
 
       - name: Prepare cabal.project.local
         run: |
