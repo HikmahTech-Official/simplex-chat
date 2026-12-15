@@ -1351,42 +1351,47 @@ fun ComposeView(
       val replies = remember { mutableStateOf(prefs.savedQuickReplies.get()) }
       ColumnWithScrollBar(Modifier.padding(bottom = DEFAULT_PADDING)) {
         AppBarTitle(stringResource(MR.strings.quick_replies))
-        SectionView {
-          val currentText = composeState.value.message.text.trim()
-          if (currentText.isNotEmpty() && !replies.value.contains(currentText)) {
-            SectionItemView(click = {
-              saveCurrentMessageAsQuickReply()
-              replies.value = prefs.savedQuickReplies.get()
-              showToast(generalGetString(MR.strings.quick_reply_saved))
-            }) {
-              Icon(painterResource(MR.images.ic_add), contentDescription = null, tint = MaterialTheme.colors.primary)
-              Spacer(Modifier.width(DEFAULT_SPACE_AFTER_ICON))
-              Text(stringResource(MR.strings.save_current_message_as_quick_reply), color = MaterialTheme.colors.primary)
-            }
-            SectionDividerSpaced(maxTopPadding = false)
+        val currentText = composeState.value.message.text.trim()
+        if (currentText.isNotEmpty() && !replies.value.contains(currentText)) {
+          SectionItemView(click = {
+            saveCurrentMessageAsQuickReply()
+            replies.value = prefs.savedQuickReplies.get()
+            showToast(generalGetString(MR.strings.quick_reply_saved))
+          }) {
+            Icon(painterResource(MR.images.ic_add), contentDescription = null, tint = MaterialTheme.colors.primary)
+            Spacer(Modifier.width(DEFAULT_SPACE_AFTER_ICON))
+            Text(stringResource(MR.strings.save_current_message_as_quick_reply), color = MaterialTheme.colors.primary)
           }
-          if (replies.value.isEmpty()) {
-            SectionTextFooter(generalGetString(MR.strings.no_quick_replies_yet))
-          } else {
-            replies.value.forEach { reply ->
-              SectionItemView(
-                click = {
-                  insertQuickReply(reply)
-                  close()
-                }
-              ) {
-                Text(reply, modifier = Modifier.weight(1f), maxLines = 2)
-                IconButton(onClick = {
-                  deleteQuickReply(reply)
-                  replies.value = prefs.savedQuickReplies.get()
-                }) {
-                  Icon(painterResource(MR.images.ic_delete), contentDescription = stringResource(MR.strings.delete_verb), tint = MaterialTheme.colors.secondary)
-                }
+          Divider()
+        }
+        if (replies.value.isEmpty()) {
+          Text(
+            generalGetString(MR.strings.no_quick_replies_yet),
+            modifier = Modifier.padding(horizontal = DEFAULT_PADDING, vertical = DEFAULT_PADDING_HALF),
+            color = MaterialTheme.colors.secondary
+          )
+        } else {
+          replies.value.forEach { reply ->
+            SectionItemView(click = {
+              insertQuickReply(reply)
+              close()
+            }) {
+              Text(reply, modifier = Modifier.weight(1f), maxLines = 2)
+              IconButton(onClick = {
+                deleteQuickReply(reply)
+                replies.value = prefs.savedQuickReplies.get()
+              }) {
+                Icon(painterResource(MR.images.ic_delete), contentDescription = stringResource(MR.strings.delete_verb), tint = MaterialTheme.colors.secondary)
               }
             }
           }
         }
-        SectionTextFooter(generalGetString(MR.strings.quick_replies_hint))
+        Text(
+          generalGetString(MR.strings.quick_replies_hint),
+          modifier = Modifier.padding(horizontal = DEFAULT_PADDING, vertical = DEFAULT_PADDING_HALF),
+          color = MaterialTheme.colors.secondary,
+          style = MaterialTheme.typography.body2
+        )
       }
     }
   }
