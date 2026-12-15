@@ -5,6 +5,7 @@ import chat.simplex.common.platform.TAG
 import chat.simplex.common.platform.chatModel
 import kotlinx.coroutines.*
 import kotlinx.datetime.Clock
+import kotlinx.serialization.encodeToString
 import kotlin.time.Duration.Companion.minutes
 
 object VirtualOfficePresenceManager {

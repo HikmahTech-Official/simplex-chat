@@ -3,6 +3,8 @@ package chat.simplex.common.model
 import androidx.compose.runtime.*
 import chat.simplex.common.platform.appPreferences
 import kotlinx.datetime.Clock
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 
 object VirtualOfficePresenceStore {
   private val pref = appPreferences.virtualOfficePresenceState

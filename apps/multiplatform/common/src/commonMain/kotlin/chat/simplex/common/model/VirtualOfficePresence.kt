@@ -3,6 +3,7 @@ package chat.simplex.common.model
 import kotlinx.datetime.Clock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
 
 @Serializable
 enum class PresenceState {
