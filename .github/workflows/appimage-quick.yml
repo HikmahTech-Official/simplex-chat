@@ -13,6 +13,12 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Get UID and GID
+        id: ids
+        run: |
+          echo "uid=$(id -u)" >> $GITHUB_OUTPUT
+          echo "gid=$(id -g)" >> $GITHUB_OUTPUT
+
       - name: Free disk space
         run: ./scripts/ci/linux_util_free_space.sh
 
@@ -30,6 +36,8 @@ jobs:
             TAG=22.04
             HASH=sha256:5c8b2c0a6c745bc177669abfaa716b4bc57d58e2ea3882fb5da67f4d59e3dda5
             GHC=9.6.3
+            USER_UID=${{ steps.ids.outputs.uid }}
+            USER_GID=${{ steps.ids.outputs.gid }}
 
       - name: Start container
         run: |
@@ -52,13 +60,21 @@ jobs:
           restore-keys: |
             cabal-store-${{ runner.os }}-22.04-
 
-      - name: Configure
-        run: docker exec -t -e projects="${{ github.workspace }}" builder sh -c 'cd /project && cabal clean && cabal update && ./scripts/simplex-chat-reproduce-builds.sh "$projects"'
-
-      - name: Build deps and lib
+      - name: Prepare cabal.project.local
         run: |
-          docker exec -t builder sh -c 'cd /project && cabal build --dependencies-only -j && mkdir -p apps/multiplatform/common/src/commonMain/cpp/desktop/libs/linux-x86_64'
-          docker exec -t builder sh -c 'cd /project && ./scripts/desktop/build-lib-linux.sh'
+          cat > cabal.project.local << 'EOF'
+          ignore-project: False
+          package direct-sqlcipher
+              flags: +openssl
+          EOF
+
+      - name: Configure
+        run: docker exec -t builder sh -c 'cd /project && cabal update'
+
+      - name: Build lib
+        run: |
+          docker exec -t builder sh -c 'cd /project && mkdir -p apps/multiplatform/common/src/commonMain/cpp/desktop/libs/linux-x86_64'
+          docker exec -t builder sh -c 'cd /project && DIST_DIR=dist-newstyle SKIP_VLC=1 ./scripts/desktop/build-lib-linux.sh'
 
       - name: Build AppImage
         run: |
