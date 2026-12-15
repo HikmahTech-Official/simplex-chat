@@ -706,12 +706,11 @@ processChatCommand cxt nm = \case
   APIGetChatTags userId -> withUserId' userId $ \user -> do
     tags <- withFastStore' (`getUserChatTags` user)
     pure $ CRChatTags user tags
-  APIGetChats {userId, pendingConnections, pagination, query} -> withUserId' userId $ \user -> do
-    ChatConfig {maxChats} <- asks config
-    let pagination' = fromMaybe (PTLast maxChats) pagination
-    (errs, previews) <- partitionEithers <$> withFastStore' (\db -> getChatPreviews db cxt user pendingConnections pagination' query)
-    unless (null errs) $ toView $ CEvtChatErrors (map ChatErrorStore errs)
-    pure $ CRApiChats user previews
+  APIGetChats {userId, pendingConnections, pagination, query} -> withUserId' userId $ \user ->
+    apiChatsResponse user pendingConnections pagination query
+  APIGetChatsForUser {userId, pendingConnections, pagination, query} -> withUser $ \_ -> do
+    user <- withFastStore $ \db -> getUser db userId
+    apiChatsResponse user pendingConnections pagination query
   APIGetChat (ChatRef cType cId scope_) contentFilter pagination search -> withUser $ \user -> case cType of
     -- TODO optimize queries calculating ChatStats, currently they're disabled
     CTDirect -> do
@@ -772,20 +771,11 @@ processChatCommand cxt nm = \case
           -- TODO [knocking] getAChatItem doesn't differentiate how to read based on scope - it should, instead of using group filter
           Just <$> withFastStore (\db -> getAChatItem db cxt user (ChatRef CTGroup gId Nothing) fwdItemId)
         _ -> pure Nothing
-  APISendMessages sendRef live itemTTL sign cms -> withUser $ \user -> mapM_ assertAllowedContent' cms >> case sendRef of
-    SRDirect chatId -> do
-      mapM_ assertNoMentions cms
-      withContactLock "sendMessage" chatId $
-        sendContactContentMessages user chatId live itemTTL (L.map composedMessageReq cms)
-    SRGroup chatId gsScope asGroup -> do
-      case gsScope of
-        Just (GCSMemberSupport _) -> when asGroup $ throwCmdError "cannot send as group in support scope"
-        Nothing -> pure ()
-      withGroupLock "sendMessage" chatId $ do
-        (gInfo, cmrs) <- withFastStore $ \db -> do
-          gik@(GIK g _) <- getGroupInfoKeys db cxt user chatId
-          (gik,) <$> mapM (composedMessageReqMentions db user g) cms
-        sendGroupContentMessages user gInfo gsScope asGroup live itemTTL sign cmrs
+  APISendMessages sendRef live itemTTL sign cms -> withUser $ \user ->
+    processSendMessages user sendRef live itemTTL sign cms
+  APISendMessagesForUser userId sendRef live itemTTL sign cms -> withUser $ \_ -> do
+    user <- withFastStore $ \db -> getUser db userId
+    processSendMessages user sendRef live itemTTL sign cms
   APICreateChatTag (ChatTagData emoji text) -> withUser $ \user -> withFastStore' $ \db -> do
     _ <- createChatTag db user emoji text
     CRChatTags user <$> getUserChatTags db user
@@ -5050,6 +5040,30 @@ processChatCommand cxt nm = \case
               forM_ (timed_ >>= timedDeleteAt') $
                 startProximateTimedItemThread user (ChatRef CTGroup (groupId' g) Nothing, itemId)
         _ -> pure () -- prohibited
+    apiChatsResponse :: User -> Bool -> Maybe PaginationByTime -> ChatListQuery -> CM ChatResponse
+    apiChatsResponse user pendingConnections pagination query = do
+      ChatConfig {maxChats} <- asks config
+      let pagination' = fromMaybe (PTLast maxChats) pagination
+      (errs, previews) <- partitionEithers <$> withFastStore' (\db -> getChatPreviews db cxt user pendingConnections pagination' query)
+      unless (null errs) $ toView $ CEvtChatErrors (map ChatErrorStore errs)
+      pure $ CRApiChats user previews
+    processSendMessages :: User -> SendRef -> Bool -> Maybe Int -> Bool -> NonEmpty ComposedMessage -> CM ChatResponse
+    processSendMessages user sendRef live itemTTL sign cms = do
+      mapM_ assertAllowedContent' cms
+      case sendRef of
+        SRDirect chatId -> do
+          mapM_ assertNoMentions cms
+          withContactLock "sendMessage" chatId $
+            sendContactContentMessages user chatId live itemTTL (L.map composedMessageReq cms)
+        SRGroup chatId gsScope asGroup -> do
+          case gsScope of
+            Just (GCSMemberSupport _) -> when asGroup $ throwCmdError "cannot send as group in support scope"
+            Nothing -> pure ()
+          withGroupLock "sendMessage" chatId $ do
+            (gInfo, cmrs) <- withFastStore $ \db -> do
+              gik@(GIK g _) <- getGroupInfoKeys db cxt user chatId
+              (gik,) <$> mapM (composedMessageReqMentions db user g) cms
+            sendGroupContentMessages user gInfo gsScope asGroup live itemTTL sign cmrs
     assertAllowedContent :: MsgContent -> CM ()
     assertAllowedContent = \case
       MCReport {} -> throwCmdError "sending reports via this API is not supported"
@@ -6938,6 +6952,13 @@ chatCommandP =
       "/sql chat " *> (ExecChatStoreSQL <$> textP),
       "/sql agent " *> (ExecAgentStoreSQL <$> textP),
       "/_get tags " *> (APIGetChatTags <$> A.decimal),
+      "/_get chats as "
+        *> ( APIGetChatsForUser
+               <$> A.decimal
+               <*> (" pcc=on" $> True <|> " pcc=off" $> False <|> pure False)
+               <*> optional (A.space *> paginationByTimeP)
+               <*> (A.space *> jsonP <|> pure clqNoFilters)
+            ),
       "/_get chats "
         *> ( APIGetChats
               <$> A.decimal
@@ -6949,6 +6970,7 @@ chatCommandP =
       "/_get content types " *> (APIGetChatContentTypes <$> chatRefP),
       "/_get items " *> (APIGetChatItems <$> chatPaginationP <*> optional (" search=" *> textP)),
       "/_get item info " *> (APIGetChatItemInfo <$> chatRefP <* A.space <*> A.decimal),
+      "/_send as " *> (APISendMessagesForUser <$> A.decimal <* A.space <*> sendRefP <*> liveMessageP <*> sendMessageTTLP <*> signMessagesP <*> (" json " *> jsonP <|> " text " *> composedMessagesTextP)),
       "/_send " *> (APISendMessages <$> sendRefP <*> liveMessageP <*> sendMessageTTLP <*> signMessagesP <*> (" json " *> jsonP <|> " text " *> composedMessagesTextP)),
       "/_create tag " *> (APICreateChatTag <$> jsonP),
       "/_tags " *> (APISetChatTags <$> chatRefP <*> optional _strP),

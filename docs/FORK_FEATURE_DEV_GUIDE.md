@@ -1,6 +1,6 @@
 # Fork Feature Development Guide (Fast Iteration)
 
-This guide is for future agents/contributors working on this fork (`IhsanLabs/simplex-chat`) to add features faster, especially UI features like "quick replies".
+This guide is for future agents/contributors working on this fork (`IhsanLabs/simplex-chat`) to add features faster, especially UI features like "quick replies" and "virtual office".
 
 The goal: **get a working AppImage quickly**, catch simple errors early, and avoid wasting time on full multi-platform builds.
 
@@ -27,7 +27,7 @@ For Linux desktop testing, **AppImage-only CI** is enough.
 ```text
 What changed?
 ├─ Only UI / strings / Kotlin desktop-common code
-│    -> Skip rebuilding Haskell core if possible
+│    -> Skip rebuilding Haskell core if possible (dist cache should help)
 │
 ├─ Haskell core / protocol / shared native logic
 │    -> Need lib/core rebuild (slow, expected)
@@ -37,7 +37,7 @@ What changed?
 ```
 
 ### Examples
-- Quick replies button/modal/text only: mostly UI/Kotlin + strings
+- Quick replies / Virtual Office button/modal/text only: mostly UI/Kotlin + strings
 - New chat protocol behavior / core API: Haskell/core rebuild required
 
 ---
@@ -76,85 +76,110 @@ It builds a Linux x86_64 AppImage and uploads an artifact:
 - Artifact name: `simplex-desktop-x86_64-AppImage`
 
 ### Trigger
-- Push to `feat/*` branch (or the configured branch), or
+- Push to `feat/quick-replies`, `feat/virtual-office-presence`, or `feat/direct-contact-presence` (or add the new feature branch to workflow `on.push.branches`), or
 - Run manually from GitHub Actions (`workflow_dispatch`)
 
 ### Download
 GitHub Actions run page -> **Artifacts** -> `simplex-desktop-x86_64-AppImage`
 
+> **No release by default.** Do **not** create/publish a GitHub Release unless the user explicitly asks for it. Always ask the user first.
+
 ---
 
-## 5) If AppImage CI fails: fix by step (don’t guess)
+## 5) GitHub auth / PAT (local only, NEVER commit)
+
+Sometimes this environment has no GitHub credentials. Use a PAT **only locally** via env var.
+
+```bash
+# Store in shell env locally (do NOT commit, do NOT paste in issues/chat logs)
+export GH_TOKEN="<YOUR_FRESH_GITHUB_PAT>"
+
+# Push branch
+git push https://IhsanLabs:${GH_TOKEN}@github.com/IhsanLabs/simplex-chat.git <branch-name>
+
+# Trigger quick AppImage workflow
+curl -sS -X POST \
+  -H "Authorization: Bearer ${GH_TOKEN}" \
+  -H "Accept: application/vnd.github+json" \
+  https://api.github.com/repos/IhsanLabs/simplex-chat/actions/workflows/appimage-quick.yml/dispatches \
+  -d '{"ref":"<branch-name>"}'
+```
+
+### Security rules (mandatory)
+- **NEVER put a PAT/token in repo files, commits, screenshots, or chat logs.**
+- If a token is exposed, **revoke it immediately** and create a fresh one.
+- Prefer fine-grained PAT with minimum scope (Actions/Contents on this fork only).
+
+---
+
+## 6) If AppImage CI fails: fix by step (don’t guess)
 
 Check the failed step first, then patch only what’s needed.
 
 ```text
 Typical failure points
-- Configure           -> workflow/env/script setup issue
-- Build lib           -> Haskell/core/native build issue
-- Build AppImage      -> Kotlin/Gradle/UI compile or packaging issue
-- Upload AppImage     -> artifact path/workflow issue
+- Configure                    -> workflow/env/script setup issue
+- Build and cache Docker image -> Dockerfile/buildx/cache auth/tag issue
+- Build lib                    -> Haskell/core/native build issue
+- Build AppImage               -> Kotlin/Gradle/UI compile or packaging issue
+- Upload AppImage              -> artifact path/workflow issue
 ```
 
-### Example (real)
-A quick-replies patch failed at **Build AppImage** (not Build lib) because of Kotlin compile errors:
-- unresolved `SectionView` / `SectionDividerSpaced` / `SectionTextFooter`
-- composable called outside composable context
-
-Fix: simplify modal UI to valid Compose calls in the correct scope, then rerun.
+### Real examples
+- Quick replies patch failed at **Build AppImage** (not Build lib) because of Kotlin compile errors:
+  - unresolved `SectionView` / `SectionDividerSpaced` / `SectionTextFooter`
+  - composable called outside composable context
+  Fix: simplify modal UI to valid Compose calls in the correct scope, then rerun.
+- Virtual Office patch failed at **Build AppImage** due to Kotlin type mismatch in `SimpleXAPI.kt` (`SharedPreference<String>` vs `SharedPreference<String?>`). Fix types, rerun.
+- Optimized workflow failed at **Build and cache Docker image** because GHCR cache ref used uppercase owner (`IhsanLabs/...`) — GHCR image refs must be lowercase. Fix: use `ghcr.io/ihsanlabs/...`.
 
 ---
 
-## 6) Why reruns can still be slow (and how to improve)
+## 7) Why reruns were slow (and what was optimized)
 
-AppImage-only is faster than full releases, but still slow because SimpleX core/lib is heavy.
+AppImage-only is faster than full releases, but SimpleX core/lib is heavy.
 
 ```text
-Time breakdown (typical)
-- Docker/setup overhead
-- Haskell core/lib build (heavy)
-- Gradle/Kotlin packaging (medium)
+Before (slow every time)
+  fresh GitHub runner
+    -> rebuild Docker builder image from scratch        (~48 min)
+    -> rebuild Haskell lib from scratch                 (~20+ min)
+    -> build/package AppImage
+
+After (optimized appimage-quick.yml)
+  fresh GitHub runner
+    -> restore Docker image cache (GHA + GHCR registry)  (big win after warm cache)
+    -> restore dist-newstyle cache (Haskell objects)     (big win for UI-only changes)
+    -> restore ~/.cabal/store cache                      (already present)
+    -> rebuild only what changed
+    -> package AppImage
 ```
 
-### Caching status (important)
-- `~/.cabal/store` cache helps dependency rebuilds
-- Gradle cache may be missing/incomplete depending on workflow
-- `dist-newstyle` is not always cached (big/stale tradeoff)
+### Caching layers now in `appimage-quick.yml` (important)
 
-This means reruns can still take a while.
-
----
-
-## 7) Future speed improvements (recommended)
-
-### A. Add Gradle cache to quick workflow (easy win)
-Cache:
-- `~/.gradle/caches`
-- `~/.gradle/wrapper`
-- project `.gradle` / Gradle build cache dirs (as appropriate)
-
-This speeds up `Build AppImage` reruns.
-
-### B. Skip Haskell core rebuild for UI-only changes (best win)
-For UI-only changes:
-- reuse prebuilt desktop libs from a matching release/tag
-- place them in expected `apps/multiplatform/.../libs/linux-x86_64/`
-- run only Gradle/AppImage packaging
-
-This avoids the slowest step.
-
-### C. Add a "compile-only" CI gate before packaging
 ```text
-Compile Kotlin/Desktop only  -> pass? -> build AppImage
-                           -> fail? -> stop fast
+1) Docker build image layers (Buildx)
+   - cache-from: type=gha
+   - cache-from: type=registry,ref=ghcr.io/ihsanlabs/simplex-chat-build-cache:22.04-x86_64-ghc9.6.3-<week>
+   - cache-from: previous week registry cache
+   - cache-to:   type=gha,mode=max
+   - cache-to:   type=registry,ref=...-<week>,mode=max
+
+2) Cabal store
+   - ~/.cabal/store (actions/cache)
+
+3) Haskell build output
+   - dist-newstyle (actions/cache)
+   - key includes cabal/project hashes + Haskell source/def hashes
+   - restore-keys allow fallback
 ```
 
-Catches most UI mistakes in minutes.
-
-### D. Keep feature branches small
-- one feature/fix per commit
-- push after quick local check
-- avoid mixing UI patch + workflow refactor + unrelated changes in one run
+### Notes / caveats
+- **First run after cache changes is a warm-up** (may still be slow while caches are being populated).
+- Docker/GHCR cache needs workflow permissions for packages (`permissions: packages: write`) and GHCR login.
+- GHCR cache image name must be **lowercase**.
+- `dist-newstyle` cache gives the best speedup for **Kotlin/UI-only changes**; Haskell source changes will still rebuild lib (expected).
+- `scripts/desktop/build-lib-linux.sh` uses `DIST_DIR` (workflow sets `DIST_DIR=dist-newstyle`) so cache path matches.
 
 ---
 
@@ -162,20 +187,24 @@ Catches most UI mistakes in minutes.
 
 ```text
 [ ] Identify scope (UI-only vs core change)
+[ ] Create/use a separate feature branch (do NOT mix unrelated features on one branch)
 [ ] Make smallest possible patch
 [ ] Quick local compile/check (do this before any CI/AppImage build)
 [ ] Test locally (run and verify the feature flow yourself)
 [ ] Ask user to confirm: "local test looks okay?" (get explicit OK before deploy)
 [ ] Only after user OK: push branch
-[ ] Run appimage-quick workflow
+[ ] Run appimage-quick workflow (manual dispatch or push trigger)
 [ ] Download AppImage artifact and test again
 [ ] If fail: fix by failed step, rerun
-[ ] Only after success: consider full release builds
+[ ] Do NOT create GitHub Release unless user explicitly asks
+[ ] Only after user asks: publish release/AppImage
 ```
 
-### Mandatory rule (learned from quick-replies)
+### Mandatory rules (learned)
 - **Do not blindly deploy to AppImage/CI before local testing.**
 - **Do not trigger AppImage/release builds until the user confirms local test is OK.**
+- **Do not create a GitHub Release unless the user asks. Always ask first.**
+- **Use a separate branch per feature** (e.g. `feat/quick-replies`, `feat/virtual-office-presence`).
 
 ---
 
@@ -183,7 +212,8 @@ Catches most UI mistakes in minutes.
 
 - Full multi-platform releases on a fork may fail/incomplete without signing secrets and platform-specific credentials.
 - For feature iteration, prefer **AppImage artifact first**.
-- Publish a GitHub Release only after the AppImage is tested.
+- **Do not publish a GitHub Release unless the user explicitly asks.** Ask first.
+- If/when user asks to publish, publish only after the AppImage is tested.
 
 ---
 

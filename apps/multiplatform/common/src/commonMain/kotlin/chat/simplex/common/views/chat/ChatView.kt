@@ -1247,6 +1247,26 @@ fun BoxScope.ChatInfoToolbar(
   val menuItems = arrayListOf<@Composable () -> Unit>()
   val activeCall by remember { chatModel.activeCall }
 
+  if (!appPlatform.isDesktop) {
+    barButtons.add(0) {
+      IconButton(onClick = {
+        if (ModalManager.start.isTopModalOpen(ModalViewId.VIRTUAL_OFFICE)) {
+          ModalManager.start.closeModal()
+        } else {
+          ModalManager.start.showModal(id = ModalViewId.VIRTUAL_OFFICE) {
+            VirtualOfficeView()
+          }
+        }
+      }) {
+        Icon(
+          painterResource(MR.images.ic_group),
+          stringResource(MR.strings.virtual_office),
+          tint = MaterialTheme.colors.primary,
+        )
+      }
+    }
+  }
+
   val showContentFilterButton = availableContent.value.isNotEmpty()
   val canStartCall = chatInfo is ChatInfo.Direct &&
     chatInfo.contact.mergedPreferences.calls.enabled.forUser &&

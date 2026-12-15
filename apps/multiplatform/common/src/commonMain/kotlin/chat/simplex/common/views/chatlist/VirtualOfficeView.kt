@@ -1,14 +1,8 @@
 package chat.simplex.common.views.chatlist
 
 import SectionBottomSpacer
-import SectionDividerSpaced
-import SectionItemView
-import SectionTextFooter
-import SectionView
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.*
@@ -23,389 +17,256 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import chat.simplex.common.model.*
 import chat.simplex.common.platform.chatModel
-import chat.simplex.common.platform.appPreferences
 import chat.simplex.common.ui.theme.*
 import chat.simplex.common.views.helpers.*
-import chat.simplex.common.views.usersettings.SettingsActionItem
 import chat.simplex.res.*
-import kotlinx.coroutines.launch
+import dev.icerock.moko.resources.StringResource
 import dev.icerock.moko.resources.compose.painterResource
 import dev.icerock.moko.resources.compose.stringResource
-
-enum class PresenceStatus(val key: String, val label: String, val color: Color) {
-  ONLINE("online", "Online", Color(0xFF4CAF50)),
-  AWAY("away", "Away", Color(0xFFFFC107)),
-  BUSY("busy", "Busy", Color(0xFFF44336)),
-  OFFLINE("offline", "Offline", Color(0xFF9E9E9E));
-
-  companion object {
-    fun fromKey(key: String): PresenceStatus = entries.firstOrNull { it.key == key } ?: ONLINE
-  }
-}
-
-private data class TeamMemberRow(
-  val name: String,
-  val image: String?,
-  val status: PresenceStatus?,
-  val detail: String,
-  val isSelf: Boolean = false,
-)
+import kotlinx.coroutines.delay
+import kotlinx.datetime.Clock
 
 @Composable
 fun VirtualOfficeView() {
-  val users = chatModel.users.map { it.user }
-  val currentUser = chatModel.currentUser.value
-  val chats = chatModel.chats.value
+  val users = chatModel.users.map { it.user }.filter { it.remoteHostId == null }
+  val presence by VirtualOfficePresenceStore.data
+  val contacts = remember { mutableStateOf<Map<Long, List<Contact>>>(emptyMap()) }
+  val customDrafts = remember { mutableStateMapOf<Long, String>() }
+  var now by remember { mutableStateOf(Clock.System.now().epochSeconds) }
 
-  val myStatus = remember { mutableStateOf(PresenceStatus.fromKey(appPreferences.virtualOfficeMyStatus.get() ?: "online")) }
-  val myNote = remember { mutableStateOf(appPreferences.virtualOfficeMyNote.get() ?: "") }
-  val selectedGroupId = remember { mutableStateOf(appPreferences.virtualOfficeTeamGroupId.get()) }
-
-  val groupChats = remember(chats) {
-    chats.mapNotNull { c -> (c.chatInfo as? ChatInfo.Group)?.let { c to it.groupInfo } }
-      .filter { (_, g) -> g.membership.memberActive && !g.chatDeleted }
-      .sortedBy { it.second.displayName.lowercase() }
-  }
-  val selectedGroup = remember(groupChats, selectedGroupId.value) {
-    groupChats.firstOrNull { it.second.groupId == selectedGroupId.value } ?: groupChats.firstOrNull()
+  LaunchedEffect(Unit) {
+    while (true) {
+      now = Clock.System.now().epochSeconds
+      delay(30_000L)
+    }
   }
 
-  val groupMembers = remember { mutableStateOf<List<GroupMember>>(emptyList()) }
-  val membersLoading = remember { mutableStateOf(false) }
-  val membersError = remember { mutableStateOf<String?>(null) }
-  val scope = rememberCoroutineScope()
-
-  fun loadMembers() {
-    val g = selectedGroup?.second ?: return
-    selectedGroupId.value = g.groupId
-    appPreferences.virtualOfficeTeamGroupId.set(g.groupId)
-    membersLoading.value = true
-    membersError.value = null
+  val userIds = users.map { it.userId }
+  LaunchedEffect(userIds.joinToString(",")) {
+    val loaded = LinkedHashMap<Long, List<Contact>>()
     withBGApi {
-      try {
-        val ms = chatModel.controller.apiListMembers(chatModel.remoteHostId(), g.groupId)
-        withApi {
-          groupMembers.value = ms ?: emptyList()
-          membersLoading.value = false
-        }
-      } catch (e: Exception) {
-        withApi {
-          membersError.value = e.message ?: "Failed to load members"
-          membersLoading.value = false
-        }
+      users.forEach { user ->
+        val direct = ChatController.apiGetChatsForUser(null, user.userId).mapNotNull { chat ->
+          (chat.chatInfo as? ChatInfo.Direct)?.contact
+        }.filter { contact ->
+          !contact.chatDeleted && contact.active && (contact.ready || contact.sndReady)
+        }.sortedBy { it.displayName.lowercase() }
+        loaded[user.userId] = direct
       }
+      withApi { contacts.value = loaded }
     }
   }
-
-  LaunchedEffect(selectedGroup?.second?.groupId) {
-    val g = selectedGroup?.second ?: return@LaunchedEffect
-    selectedGroupId.value = g.groupId
-    appPreferences.virtualOfficeTeamGroupId.set(g.groupId)
-    loadMembers()
-  }
-  val members = groupMembers.value
-  val memberRows = remember(members, selectedGroup?.second?.groupId, currentUser?.userId, myStatus.value, myNote.value) {
-    val g = selectedGroup?.second
-    if (g == null) emptyList()
-    else buildList {
-      // Self (current profile) first
-      add(
-        TeamMemberRow(
-          name = (currentUser?.displayName ?: "You") + " (you)",
-          image = currentUser?.image,
-          status = myStatus.value,
-          detail = myNote.value.ifBlank { "Manual status (only you see this until presence sharing is added)" },
-          isSelf = true,
-        )
-      )
-      // Other group members
-      members
-        .filter { it.memberId != g.membership.memberId }
-        .sortedWith(compareBy({ memberStatusRank(it) }, { it.displayName.lowercase() }))
-        .forEach { m ->
-          add(
-            TeamMemberRow(
-              name = m.chatViewName,
-              image = m.image,
-              status = null, // no real presence protocol yet
-              detail = memberDetail(m),
-              isSelf = false,
-            )
-          )
-        }
-    }
-  }
-
-  val onlineCount = memberRows.count { it.status == PresenceStatus.ONLINE }
-  val awayCount = memberRows.count { it.status == PresenceStatus.AWAY || it.status == PresenceStatus.BUSY }
 
   Column(
     Modifier
       .fillMaxSize()
       .verticalScroll(rememberScrollState())
-      .padding(bottom = DEFAULT_PADDING)
+      .padding(horizontal = DEFAULT_PADDING, vertical = DEFAULT_PADDING)
   ) {
-    AppBarTitle(stringResource(MR.strings.virtual_office))
-
-    SectionView(stringResource(MR.strings.your_status).uppercase()) {
-      StatusSelector(myStatus.value) { selected ->
-        myStatus.value = selected
-        appPreferences.virtualOfficeMyStatus.set(selected.key)
-      }
-      SectionDividerSpaced()
-      NoteRow(myNote.value) { note ->
-        myNote.value = note
-        appPreferences.virtualOfficeMyNote.set(note)
-      }
-    }
-    SectionTextFooter(stringResource(MR.strings.virtual_office_status_footer))
-
-    SectionDividerSpaced(maxTopPadding = true)
-
-    SectionView(stringResource(MR.strings.team_group).uppercase()) {
-      if (groupChats.isEmpty()) {
-        SectionItemView {
-          Text(stringResource(MR.strings.no_groups_found_for_virtual_office), color = MaterialTheme.colors.secondary)
-        }
-      } else {
-        GroupPicker(
-          groups = groupChats.map { it.second },
-          selectedGroupId = selectedGroupId.value,
-          onSelect = { g ->
-            selectedGroupId.value = g.groupId
-            appPreferences.virtualOfficeTeamGroupId.set(g.groupId)
-          }
+    if (users.isEmpty()) {
+      Text(stringResource(MR.strings.no_local_profiles), color = MaterialTheme.colors.secondary)
+    } else {
+      users.forEach { user ->
+        ProfilePresenceCard(
+          user = user,
+          presence = presence,
+          contacts = contacts.value[user.userId].orEmpty(),
+          now = now,
+          draft = customDrafts[user.userId] ?: (presence.self[user.userId.toString()]?.note ?: ""),
+          onDraftChange = { customDrafts[user.userId] = it },
         )
+        Spacer(Modifier.height(12.dp))
       }
     }
-    SectionTextFooter(stringResource(MR.strings.virtual_office_group_footer))
-
-    SectionDividerSpaced(maxTopPadding = true)
-
-    SectionView(stringResource(MR.strings.local_profiles).uppercase()) {
-      if (users.isEmpty()) {
-        SectionItemView { Text(stringResource(MR.strings.no_local_profiles), color = MaterialTheme.colors.secondary) }
-      } else {
-        users.forEachIndexed { i, u ->
-          LocalProfilePresenceRow(u, isCurrent = u.userId == currentUser?.userId && u.remoteHostId == currentUser?.remoteHostId, myStatus = myStatus.value)
-          if (i < users.lastIndex) SectionDividerSpaced()
-        }
-      }
-    }
-    SectionTextFooter(stringResource(MR.strings.virtual_office_local_profiles_footer))
-
-    SectionDividerSpaced(maxTopPadding = true)
-
-    SectionView((stringResource(MR.strings.team_members) + if (selectedGroup != null) " • ${memberRows.size}" else "").uppercase()) {
-      if (selectedGroup == null) {
-        SectionItemView { Text(stringResource(MR.strings.select_group_to_see_members), color = MaterialTheme.colors.secondary) }
-      } else {
-        if (membersLoading.value) {
-          SectionItemView {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-              Spacer(Modifier.width(10.dp))
-              Text(stringResource(MR.strings.loading_team_members), color = MaterialTheme.colors.secondary)
-            }
-          }
-        }
-        val err = membersError.value
-        if (err != null) {
-          SectionItemView { Text(err, color = MaterialTheme.colors.error) }
-        }
-        if (!membersLoading.value && memberRows.isEmpty()) {
-          SectionItemView { Text(stringResource(MR.strings.no_members_found), color = MaterialTheme.colors.secondary) }
-        } else if (memberRows.isNotEmpty()) {
-          SectionItemView {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-              PresenceCountDot(PresenceStatus.ONLINE, onlineCount)
-              PresenceCountDot(PresenceStatus.AWAY, awayCount)
-              val unknown = memberRows.count { it.status == null }
-              Text("$unknown unknown", color = MaterialTheme.colors.secondary, fontSize = 13.sp)
-              Spacer(Modifier.weight(1f))
-              Text(stringResource(MR.strings.refresh_verb), color = MaterialTheme.colors.primary, modifier = Modifier.clickable { loadMembers() })
-            }
-          }
-          SectionDividerSpaced()
-          memberRows.forEachIndexed { i, m ->
-            TeamMemberRowView(m)
-            if (i < memberRows.lastIndex) SectionDividerSpaced()
-          }
-        }
-      }
-    }
-    SectionTextFooter(stringResource(MR.strings.virtual_office_members_footer))
-
     SectionBottomSpacer()
   }
 }
 
 @Composable
-private fun StatusSelector(current: PresenceStatus, onSelect: (PresenceStatus) -> Unit) {
-  Row(Modifier.fillMaxWidth().padding(horizontal = DEFAULT_PADDING, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-    PresenceStatus.entries.forEach { status ->
-      val selected = status == current
-      Box(
-        Modifier
-          .clip(RoundedCornerShape(16.dp))
-          .background(if (selected) status.color.copy(alpha = 0.18f) else Color.Transparent)
-          .border(1.dp, if (selected) status.color else MaterialTheme.colors.secondary.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
-          .clickable { onSelect(status) }
-          .padding(horizontal = 10.dp, vertical = 6.dp)
-      ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          PresenceDot(status.color)
-          Text(status.label, color = if (selected) status.color else MaterialTheme.colors.secondary, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal)
-        }
-      }
-    }
-  }
-}
+private fun ProfilePresenceCard(
+  user: User,
+  presence: VirtualOfficePresenceData,
+  contacts: List<Contact>,
+  now: Long,
+  draft: String,
+  onDraftChange: (String) -> Unit,
+) {
+  val userKey = user.userId.toString()
+  val enabled = presence.enabled[userKey] == true
+  val self = presence.self[userKey] ?: SelfPresence()
+  val received = VirtualOfficePresenceStore.receivedFor(user.userId)
 
-@Composable
-private fun NoteRow(note: String, onChange: (String) -> Unit) {
-  var editing by remember { mutableStateOf(false) }
-  var draft by remember { mutableStateOf(note) }
-  SectionItemView(click = { editing = !editing; draft = note }) {
-    Column(Modifier.fillMaxWidth()) {
-      Text(stringResource(MR.strings.status_note), color = MaterialTheme.colors.onBackground)
-      Spacer(Modifier.height(4.dp))
-      if (editing) {
-        TextField(
-          value = draft,
-          onValueChange = { draft = it; onChange(it) },
-          modifier = Modifier.fillMaxWidth(),
-          placeholder = { Text(stringResource(MR.strings.status_note_placeholder)) },
-          singleLine = true,
-          colors = TextFieldDefaults.textFieldColors(backgroundColor = Color.Transparent)
-        )
-      } else {
-        Text(
-          note.ifBlank { stringResource(MR.strings.status_note_placeholder) },
-          color = MaterialTheme.colors.secondary,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis
-        )
-      }
-    }
-  }
-}
-
-@Composable
-private fun GroupPicker(groups: List<GroupInfo>, selectedGroupId: Long?, onSelect: (GroupInfo) -> Unit) {
-  var expanded by remember { mutableStateOf(false) }
-  val selected = groups.firstOrNull { it.groupId == selectedGroupId } ?: groups.firstOrNull()
-  SectionItemView(click = { expanded = !expanded }) {
-    Column(Modifier.fillMaxWidth()) {
+  Card(
+    Modifier.fillMaxWidth(),
+    shape = RoundedCornerShape(12.dp),
+    elevation = 2.dp,
+    backgroundColor = MaterialTheme.colors.surface,
+  ) {
+    Column(Modifier.padding(16.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(painterResource(MR.images.ic_group), contentDescription = null, tint = MaterialTheme.colors.secondary)
+        ProfileImage(
+          size = 42.dp,
+          image = user.image,
+          color = MaterialTheme.colors.secondaryVariant.mixWith(MaterialTheme.colors.onBackground, 0.97f),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+          Text(user.displayName, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(
+            stringResource(if (enabled) MR.strings.presence_sharing_on else MR.strings.presence_sharing_off),
+            color = MaterialTheme.colors.secondary,
+            fontSize = 13.sp,
+          )
+        }
         Spacer(Modifier.width(8.dp))
-        Text(selected?.displayName ?: stringResource(MR.strings.select_team_group), modifier = Modifier.weight(1f))
-        Icon(painterResource(if (expanded) MR.images.ic_arrow_drop_up else MR.images.ic_arrow_drop_down), contentDescription = null, tint = MaterialTheme.colors.secondary)
+        Switch(
+          checked = enabled,
+          onCheckedChange = { checked ->
+            val current = VirtualOfficePresenceStore.self(user.userId)
+            VirtualOfficePresenceStore.setSelf(
+              user.userId,
+              if (checked) PresenceState.ONLINE else PresenceState.OFFLINE,
+              if (checked) current.note else "",
+            )
+            VirtualOfficePresenceStore.setEnabled(user.userId, checked)
+            VirtualOfficePresenceManager.sendNow()
+          },
+        )
       }
-      if (expanded) {
-        Spacer(Modifier.height(8.dp))
-        groups.forEach { g ->
-          val isSelected = g.groupId == selected?.groupId
-          Row(
+
+      Spacer(Modifier.height(14.dp))
+      Text(stringResource(MR.strings.your_status), fontSize = 13.sp, color = MaterialTheme.colors.secondary)
+      Spacer(Modifier.height(8.dp))
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        PresenceState.entries.forEach { status ->
+          val selected = self.status == status
+          val color = presenceColor(status)
+          Box(
             Modifier
-              .fillMaxWidth()
-              .clip(RoundedCornerShape(8.dp))
-              .background(if (isSelected) MaterialTheme.colors.primary.copy(alpha = 0.08f) else Color.Transparent)
-              .clickable { onSelect(g); expanded = false }
-              .padding(horizontal = 8.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+              .clip(RoundedCornerShape(14.dp))
+              .background(if (selected) color.copy(alpha = 0.18f) else Color.Transparent)
+              .border(1.dp, if (selected) color else MaterialTheme.colors.secondary.copy(alpha = 0.3f), RoundedCornerShape(14.dp))
+              .clickable {
+                VirtualOfficePresenceStore.setSelf(user.userId, status, draft)
+                VirtualOfficePresenceManager.sendNow()
+              }
+              .padding(horizontal = 9.dp, vertical = 5.dp),
           ) {
-            ProfileImage(size = 28.dp, image = g.image, color = MaterialTheme.colors.secondaryVariant.mixWith(MaterialTheme.colors.onBackground, 0.97f))
-            Spacer(Modifier.width(10.dp))
-            Text(g.displayName, modifier = Modifier.weight(1f), color = if (isSelected) MaterialTheme.colors.primary else MaterialTheme.colors.onBackground)
-            if (isSelected) {
-              Icon(painterResource(MR.images.ic_check), contentDescription = null, tint = MaterialTheme.colors.primary)
-            }
+            Text(
+              stringResource(status.label),
+              color = if (selected) color else MaterialTheme.colors.secondary,
+              fontSize = 12.sp,
+              fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            )
           }
         }
       }
-    }
-  }
-}
 
-@Composable
-private fun LocalProfilePresenceRow(u: User, isCurrent: Boolean, myStatus: PresenceStatus) {
-  SectionItemView {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-      ProfileImage(size = 42.dp, image = u.image, color = MaterialTheme.colors.secondaryVariant.mixWith(MaterialTheme.colors.onBackground, 0.97f))
-      Spacer(Modifier.width(12.dp))
-      Column(Modifier.weight(1f)) {
-        Text(u.displayName, fontWeight = if (isCurrent) FontWeight.Medium else FontWeight.Normal)
-        val detail = when {
-          isCurrent -> "This device • ${myStatus.label}"
-          u.activeUser -> "Active profile on this device"
-          u.hidden -> "Hidden profile on this device"
-          else -> "Profile on this device"
+      if (self.status == PresenceState.CUSTOM) {
+        Spacer(Modifier.height(10.dp))
+        TextField(
+          value = draft,
+          onValueChange = { value ->
+            val capped = value.take(PresenceSignal.MAX_NOTE_LENGTH)
+            onDraftChange(capped)
+            if (capped.isNotBlank()) {
+              VirtualOfficePresenceStore.setSelf(user.userId, PresenceState.CUSTOM, capped)
+              VirtualOfficePresenceManager.sendNow()
+            }
+          },
+          modifier = Modifier.fillMaxWidth(),
+          placeholder = { Text(stringResource(MR.strings.status_note_placeholder)) },
+          singleLine = true,
+          colors = TextFieldDefaults.textFieldColors(backgroundColor = Color.Transparent),
+        )
+        val error = if (draft.isBlank()) stringResource(MR.strings.presence_custom_note_required) else ""
+        Text(
+          if (error.isNotEmpty()) error else "${draft.length}/${PresenceSignal.MAX_NOTE_LENGTH}",
+          color = if (error.isNotEmpty()) MaterialTheme.colors.error else MaterialTheme.colors.secondary,
+          fontSize = 12.sp,
+        )
+      }
+
+      Spacer(Modifier.height(14.dp))
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(MR.strings.presence_contacts).uppercase(), fontSize = 12.sp, color = MaterialTheme.colors.secondary)
+        Spacer(Modifier.width(6.dp))
+        Text("${contacts.size}", fontSize = 12.sp, color = MaterialTheme.colors.secondary)
+      }
+      Spacer(Modifier.height(6.dp))
+
+      if (contacts.isEmpty()) {
+        Text(stringResource(MR.strings.presence_no_contacts), color = MaterialTheme.colors.secondary, fontSize = 13.sp)
+      } else {
+        val sorted = contacts.sortedWith(compareBy({ contactPresenceRank(received[it.contactId], now) }, { it.displayName.lowercase() }))
+        sorted.forEachIndexed { index, contact ->
+          ContactPresenceRow(contact, received[contact.contactId], now)
+          if (index < sorted.lastIndex) Divider(color = MaterialTheme.colors.secondary.copy(alpha = 0.12f))
         }
-        Text(detail, color = MaterialTheme.colors.secondary, fontSize = 13.sp)
       }
-      PresenceDot(if (isCurrent) myStatus.color else if (u.activeUser) PresenceStatus.ONLINE.color else PresenceStatus.OFFLINE.color)
-      Spacer(Modifier.width(8.dp))
-      Text(
-        if (isCurrent) myStatus.label else if (u.activeUser) "Active" else "Offline",
-        color = if (isCurrent) myStatus.color else MaterialTheme.colors.secondary,
-        fontSize = 13.sp
-      )
     }
   }
 }
 
 @Composable
-private fun TeamMemberRowView(m: TeamMemberRow) {
-  SectionItemView {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-      ProfileImage(size = 42.dp, image = m.image, color = MaterialTheme.colors.secondaryVariant.mixWith(MaterialTheme.colors.onBackground, 0.97f))
-      Spacer(Modifier.width(12.dp))
-      Column(Modifier.weight(1f)) {
-        Text(m.name, fontWeight = if (m.isSelf) FontWeight.Medium else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(m.detail, color = MaterialTheme.colors.secondary, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+private fun ContactPresenceRow(contact: Contact, presence: ReceivedPresence?, now: Long) {
+  val state = when {
+    presence == null -> null
+    now - presence.receivedAt > ReceivedPresence.STALE_AFTER_SECONDS -> PresenceState.OFFLINE
+    else -> presence.status
+  }
+  Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+    ProfileImage(
+      size = 32.dp,
+      image = contact.image,
+      color = MaterialTheme.colors.secondaryVariant.mixWith(MaterialTheme.colors.onBackground, 0.97f),
+    )
+    Spacer(Modifier.width(10.dp))
+    Column(Modifier.weight(1f)) {
+      Text(contact.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      if (presence != null && presence.status == PresenceState.CUSTOM && state == PresenceState.CUSTOM) {
+        Text(presence.note, color = MaterialTheme.colors.secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
       }
-      val color = m.status?.color ?: MaterialTheme.colors.secondary.copy(alpha = 0.4f)
-      PresenceDot(color)
-      Spacer(Modifier.width(8.dp))
-      Text(m.status?.label ?: "Unknown", color = color, fontSize = 13.sp)
     }
+    Spacer(Modifier.width(8.dp))
+    PresenceDot(if (state == null) MaterialTheme.colors.secondary.copy(alpha = 0.4f) else presenceColor(state))
+    Spacer(Modifier.width(6.dp))
+    Text(
+      stringResource(state?.label ?: MR.strings.presence_unknown),
+      color = if (state == null) MaterialTheme.colors.secondary else presenceColor(state),
+      fontSize = 12.sp,
+    )
   }
 }
 
 @Composable
 private fun PresenceDot(color: Color) {
-  Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+  Box(Modifier.size(9.dp).clip(CircleShape).background(color))
+}
+
+private fun contactPresenceRank(presence: ReceivedPresence?, now: Long): Int {
+  if (presence == null) return 3
+  if (now - presence.receivedAt > ReceivedPresence.STALE_AFTER_SECONDS) return 2
+  return when (presence.status) {
+    PresenceState.ONLINE -> 0
+    PresenceState.AWAY, PresenceState.BUSY, PresenceState.CUSTOM -> 1
+    PresenceState.OFFLINE -> 2
+  }
 }
 
 @Composable
-private fun PresenceCountDot(status: PresenceStatus, count: Int) {
-  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-    PresenceDot(status.color)
-    Text("$count ${status.label.lowercase()}", color = MaterialTheme.colors.secondary, fontSize = 13.sp)
-  }
+private fun presenceColor(state: PresenceState): Color = when (state) {
+  PresenceState.ONLINE -> Color(0xFF4CAF50)
+  PresenceState.AWAY -> Color(0xFFFFC107)
+  PresenceState.BUSY -> Color(0xFFF44336)
+  PresenceState.CUSTOM -> Color(0xFF2196F3)
+  PresenceState.OFFLINE -> Color(0xFF9E9E9E)
 }
 
-private fun memberDetail(m: GroupMember): String {
-  val role = when (m.memberRole) {
-    GroupMemberRole.Owner -> "owner"
-    GroupMemberRole.Admin -> "admin"
-    GroupMemberRole.Observer -> "observer"
-    else -> "member"
-  }
-  val conn = when (m.activeConn?.connStatus) {
-    is ConnStatus.Ready -> "connected"
-    is ConnStatus.SndReady -> "connected"
-    null -> "no direct connection"
-    else -> "not connected"
-  }
-  return "$role • $conn • presence unknown (not shared)"
-}
-
-private fun memberStatusRank(m: GroupMember): Int = when (m.memberStatus) {
-  GroupMemberStatus.MemConnected -> 0
-  GroupMemberStatus.MemCreator -> 0
-  GroupMemberStatus.MemComplete -> 1
-  else -> 2
+private val PresenceState.label: StringResource get() = when (this) {
+  PresenceState.ONLINE -> MR.strings.presence_online
+  PresenceState.AWAY -> MR.strings.presence_away
+  PresenceState.BUSY -> MR.strings.presence_busy
+  PresenceState.CUSTOM -> MR.strings.presence_custom
+  PresenceState.OFFLINE -> MR.strings.presence_offline
 }

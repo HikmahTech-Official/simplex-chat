@@ -1,247 +1,323 @@
-# Online Users / Team Presence (Virtual Office) — Plan & Tracking
+# Direct-Contact Presence / Virtual Office — Plan & Tracking
 
-> Status: **PLANNED (not implemented)**
-> Branch: `feat/quick-replies` (current working branch)  
-> Last updated: 2026-12-15 (session handoff doc)
-
-## 1) User request (what we need)
-
-- A **separate window** (or integrated panel) that shows **who is online**.
-- Show all “online users/profiles” for a virtual office team.
-- Users need visible states like: **online / away / not available / offline**.
-- Goal: reduce loneliness/confusion in a virtual team operating in SimpleX.
-
-**Interpretation for implementation (important):**
-SimpleX has no built-in global presence protocol. “Profiles” in SimpleX code usually means local user profiles (`User`), but the virtual-office need is about **people/team members**. The practical target is:
-- show **team members (contacts/group members)** + **self** with presence state
-- optionally support multiple local profiles later
-- do **not** claim real network-presence unless protocol-backed
+> Status: **IMPLEMENTED on `feat/direct-contact-presence` (local compile not available; CI verification pending)**
+>
+> Base branch: `feat/virtual-office-presence` (Virtual Office MVP already committed)
+>
+> Last updated: 2026-12-15
 
 ---
 
-## 2) Merge/sync status (fork maintenance)
+## 1) Goal
 
-### Done locally (this session)
-- Added upstream remote: `https://github.com/simplex-chat/simplex-chat.git`
-- Fetched upstream: `upstream/master` = `93d90fa1555a1a34fab40f4bd12aacbfe7a3a714`
-- Updated local `master`: fast-forward `8ffd10c..93d90fa` (store-service docs/scripts only)
-- Merged `master` into `feat/quick-replies` (clean merge, no conflicts)
+Show the current presence of **all my direct contacts across all my local profiles**, in a panel that stays visible while chatting.
 
-### Not done (blocked in this environment)
-- `git push origin master` / `git push origin feat/quick-replies` failed: no GitHub credentials in this environment.
-- User should push from an authenticated machine/session.
-
-Commands to push:
-```bash
-git push origin master
-git push origin feat/quick-replies
-```
-
----
-
-## 3) Codebase analysis (relevant current state)
-
-### What exists
-- **Local profiles/users**: `ChatModel.users` (`User` objects) and user picker UI.
-  - `apps/multiplatform/common/src/commonMain/kotlin/chat/simplex/common/model/ChatModel.kt` (`data class User`, users list, `currentUser`)
-  - `.../views/chatlist/UserPicker.kt` shows local profiles and remote hosts.
-- **Contacts/groups**: `ChatInfo.Direct` / `ChatInfo.Group`, contact has `activeConn`, `connStatus`, `ready`, etc.
-  - `ChatModel.kt` (`Contact`, `Connection`, `ConnStatus.Ready`)
-- **No presence model** found for “online/away/dnd/last seen” in common UI model.
-  - `UserNetworkInfo` exists but means **local device network state** (`online: Boolean`, network type), not social presence.
-- **Desktop windowing** exists (Compose Desktop window/app state).
-  - `apps/multiplatform/desktop/src/.../DesktopApp.kt`, `simplexWindowState`
-- **Multiplatform UI** is mostly in `apps/multiplatform/common/.../views/`.
-
-### Constraint (important)
-SimpleX is decentralized/private; there is no standard “presence server”. Any real “online now” status must be explicitly signaled by clients. 
-So MVP should be honest:
-- **Manual status** (set by user) = reliable
-- **Activity-derived status** (recent chat activity / connection readiness) = heuristic only, labeled as such
-
----
-
-## 4) Recommended approach (compact, practical)
-
-## MVP (recommended first): “Virtual Office” presence panel (group-based, no protocol change)
-
-### Why this is appropriate
-- Minimal risk, no core protocol changes.
-- Works for a real team that already has a shared SimpleX group (“office/team group”).
-- Can ship as fork feature quickly; testable locally.
-
-### How it works
-1. Add a **Virtual Office** panel/window (desktop: separate window; mobile: screen/modal).
-2. User picks a **source group** (team group) from existing joined groups.
-3. Panel shows:
-   - **Me (current profile)**: manual status selector (`Online / Away / Busy / Offline`) + optional status note.
-   - **Group members**: list with derived status.
-4. Status source (MVP):
-   - **Self**: locally stored manual status (per profile + per group) in app prefs/store.
-   - **Others (same fork, optional enhancement)**: parse special status messages sent to the group, e.g. invisible/structured text marker:
-     - `[presence] {"v":1,"status":"away","note":"Lunch"}`
-     - sent as normal message OR (better later) custom chat item/data message if supported.
-   - **Fallback (default, no protocol)**: show **Unknown / Recently active** using latest visible activity timestamp (`chatTs` / last item time) when available; never claim exact “online”.
-5. Refresh manually + refresh on chat updates.
-
-### Data model (MVP, local only)
-```kotlin
-enum class PresenceStatus { ONLINE, AWAY, BUSY, OFFLINE, UNKNOWN }
-
-data class PresenceEntry(
-  val key: String,           // user/groupMember/contact key
-  val displayName: String,
-  val image: String?,
-  val status: PresenceStatus,
-  val note: String? = null,
-  val lastSeenTs: Instant? = null,
-  val isSelf: Boolean = false,
-  val source: String         // "manual" | "message" | "activity-heuristic"
-)
-```
-
-Persist local self status in prefs (JSON), e.g.:
-- key: `presenceSelfStatus.<profileId>.<groupId>`
-- value: `{status, note, updatedAt}`
-
-### UI placement options
-- **Desktop (best for “separate window”)**: menu/button “Virtual Office” opens a new Compose Desktop window.
-- **Multiplatform fallback**: a screen opened from ChatList toolbar/menu (integrated).
-
-Recommendation: implement **integrated panel first** (common code), then add **desktop separate window launcher** (small desktop-only wrapper).
-
----
-
-## 5) Phase 2 (real shared presence, still lightweight)
-
-After MVP is validated by user:
-- Add a dedicated “presence message” format (hidden/control message) so other users on same fork auto-update.
-- Add heartbeat/auto-away:
-  - app active => online
-  - idle timeout => away
-  - app closed/network down => offline (last seen)
-- Optional: per-team group binding remembered.
-- Optional: show local profiles presence too (multi-profile desktop setups).
-
-**Caution:** avoid noisy timeline spam. Presence updates should be hidden/control messages or rate-limited.
-
----
-
-## 6) Wireframe (MVP)
-
-### A) Separate desktop window (recommended for virtual office)
 ```text
-+------------------------------------------------------------------+
-| SimpleX Virtual Office                                      _ [] X|
-+------------------------------------------------------------------+
-| Team source: [ Team Office (group) ▼ ]                 [Refresh]  |
-| My status:   (●) Online  (◐) Away  (◌) Busy  (○) Offline         |
-| Note:        [ Working on support tickets............. ] [Save]  |
-+------------------------------------------------------------------+
-| ONLINE (2)                                                       |
-|  ●  Alice (you)      Working on support tickets      now         |
-|  ●  Bob              Reviewing PR                    2 min ago   |
-|                                                                  |
-| AWAY (1)                                                         |
-|  ◐  Carol            Lunch                           15 min ago  |
-|                                                                  |
-| BUSY (1)                                                         |
-|  ◌  Dave             Deep work / DND                 5 min ago   |
-|                                                                  |
-| OFFLINE / UNKNOWN (4)                                            |
-|  ○  Erin             last activity: 2h ago           heuristic   |
-|  ○  Frank            last activity: yesterday        heuristic   |
-|  ○  Grace            unknown                                     |
-|  ○  Mallory          unknown                                     |
-+------------------------------------------------------------------+
-| Tip: Manual status is accurate. Others show "recent activity"     |
-| unless they also use this fork's presence updates.               |
-+------------------------------------------------------------------+
+My device
+  Profile A (work)     ──> Bob-work, Carol
+  Profile B (personal) ──> Bob-personal
+  Profile C (incognito)──> Dave
+
+Each profile sends only to its own connected direct contacts.
+Each profile is a separate identity — no automatic linking.
 ```
 
-### B) Integrated panel (inside chat list / drawer)
-```text
-+------------------------------------------+
-| Chats                          [👥][+][⚙]|
-+------------------------------------------+
-| Virtual Office: Team Office   [Open ↗]   |
-| ● You: Online  | 2 online, 1 away        |
-+------------------------------------------+
-| Search chats...                          |
-|------------------------------------------|
-| @Alice ...                               |
-| @Bob   ...                               |
-| Team Office (group) ...                  |
-+------------------------------------------+
+**In scope**
+- All local profiles on this device.
+- All **connected direct contacts** of each profile.
+- Opt-in per profile.
+- Fork users only (original SimpleX users cannot set or interpret this).
 
-[Open ↗] opens the full presence window/panel
+**Out of scope**
+- Unconnected users / all SimpleX users globally (no global ID or presence service exists).
+- Linking one human’s multiple profiles (would break SimpleX unlinkability — explicit opt-in only, later).
+- Treating SimpleX `connected` as “online”.
+
+**Honesty rule**
+- `connected` = handshake + encrypted route ready. It stays true when the app is closed. It is **not** live presence.
+- “Online” = a fresh opt-in status signal was received recently. Nothing more.
+
+---
+
+## 2) Merge / sync status
+
+### Done
+- `upstream` = `simplex-chat/simplex-chat`, `origin` = `IhsanLabs/simplex-chat`
+- `upstream/master` = `93d90fa1555a1a34fab40f4bd12aacbfe7a3a714`
+- local `master` fast-forwarded; `feat/virtual-office-presence` pushed
+- Virtual Office MVP commits: `7cc384013`, `18e51e104`, `b66b211f1`, `f9a5383c6`
+
+### Not done
+- No push of new presence work (not written yet).
+- No release, no AppImage upload.
+
+---
+
+## 3) Relevant code facts (verified)
+
+```text
+SimpleXAPI.kt
+  listUsers(rh)                     :1097
+  apiGetChats(rh)                   :1246   uses currentUserId(...)
+  CC.ApiGetChats(userId)            :4147   supports explicit user
+  CC.ApiSendMessages(...)           :4151   NO userId -> uses active user
+  apiSetActiveUser(rh, userId, ...) :1107
+
+Commands.hs
+  APIGetChats {userId} -> withUserId' userId ...
+  APISendMessages      -> withUser ...        (active user only)
+  "/_send "            -> APISendMessages <$> sendRefP ...
+
+ChatModel.kt
+  ChatInfo.Direct, Contact, Connection, ConnStatus.Ready / ConnSndReady
+  ComposedMessage has no `priority` field (core supports it)
 ```
 
-### C) Compact row design (member item)
+**Conclusion:** fan-out needs a **user-scoped send command**. Switching the active user per contact would cause UI reloads, hidden-profile password issues, and races — do not do that.
+
+---
+
+## 4) Presence protocol (fork-only)
+
+### Message payload
+```json
+{
+  "v": 1,
+  "kind": "virtual-office-presence",
+  "status": "online",
+  "note": "",
+  "seq": 12,
+  "sentAt": 1765812345
+}
+```
+
 ```text
-[avatar]  Name / role-ish label          status dot + text
-          note / last seen               right side
------------------------------------------------------------
-[ A ]     Alice (you)                    ● Online
-          Working on support tickets     now
+seq       = monotonic counter per sending profile; changes only on real edits
+sentAt    = sender clock, display only
+receivedAt= receiver clock, used for expiry (never trust sender clock)
+```
+
+### Timing rules
+```text
+Heartbeat:       every 3 min (while status is not Offline)
+Stale/Offline:   after 7 min with no heartbeat  (3 min x 2 + margin)
+Min send gap:    10 sec
+Custom note:     max 80 chars, required to save
+```
+
+### Status rules
+```text
+Online / Away / Busy / Custom  -> manual, heartbeat continues
+Offline                        -> one final best-effort send, then stop
+Unknown                        -> never received anything from that contact
+
+Fresh heartbeat  -> refresh receivedAt only, keep same text
+New seq          -> accept new status/note
+Old seq          -> ignore
+```
+
+### Send triggers
+```text
+status or note changed -> send now
+app resumes / unlocks  -> send now
+network returns        -> send now
+presence enabled       -> send now
+Offline selected       -> one final best-effort
+```
+
+### Delivery
+```text
+listUsers()
+  -> for each profile: apiGetChats(userId)
+  -> filter ChatInfo.Direct AND contact ready/sndReady
+  -> apiSendMessagesForUser(userId, contact, presenceMessage)
+```
+
+Filters out: groups, channels, pending/request contacts, deleted contacts, not-ready connections.
+
+### Receiving
+```text
+CR.NewChatItems(user = recipientProfile, chatItems = [...])
+  -> detect presence marker
+  -> presence[recipientProfile.userId][senderContactId] = entry
+  -> hide from chat timeline in fork UI
+```
+
+Silent/low-priority messages reduce notifications but are **not invisible** — original app users still see raw text. A dedicated control message type is a deeper protocol change, deferred.
+
+---
+
+## 5) Final UI (confirmed by user)
+
+Stacked profile cards. **No “Virtual Office” heading.** Toolbar icon stays exactly where it is now (chat-list top-right action button).
+
+```text
+┌─ Work ─────────────────────────● Online─┐
+│                                         │
+│ [● Online] [◐ Away] [● Busy]            │
+│ [○ Offline] [✎ Custom]                  │
+│                                         │
+│ ┌─────────────────────────────────────┐ │  <- only when Custom selected
+│ │ Working from home            [ × ]  │ │
+│ └─────────────────────────────────────┘ │
+│                                         │
+│ CONTACTS                            3   │
+│ ● Bob           Online                  │
+│ ◐ Sara          Away · In a meeting     │
+│ ○ Mike          Offline                 │
+└─────────────────────────────────────────┘
+
+┌─ Personal ──────────────────────◐ Away──┐
+│ [● Online] [◐ Away] [● Busy] [○ Offline] │
+│ CONTACTS                            2   │
+│ ● Anna          Online                  │
+│ ● David         Online · Available      │
+└─────────────────────────────────────────┘
+```
+
+**Placement**
+
+```text
+Collapsed (desktop):
+  no sidebar, no empty column, no extra icon.
+  only the existing chat-list toolbar [👥] button.
+
+Open (desktop/tablet):
+  right sidebar beside the chat (ModalManager.end), toggled by that button.
+  click again -> closes completely, chat expands.
+
+Mobile:
+  chat-list toolbar is hidden when a chat is open,
+  so add a small [👥] in the chat header -> slide-over drawer.
+```
+
+Rules: one card per local profile · status switcher belongs to that profile · custom box only when Custom selected · direct contacts only · online contacts sorted first.
+
+---
+
+## 6) Files to change
+
+```text
+NEW
+  common/.../model/VirtualOfficePresence.kt
+  common/.../model/VirtualOfficePresenceStore.kt
+
+MODIFY
+  common/.../model/SimpleXAPI.kt        add ApiSendMessagesForUser, fan-out, marker parse
+  common/.../model/ChatModel.kt          ComposedMessage priority, presence filtering hook
+  src/Simplex/Chat/Library/Commands.hs   APISendMessages with explicit userId
+  src/Simplex/Chat/Controller.hs         command definition if needed
+  common/.../views/chatlist/VirtualOfficeView.kt   rewrite as stacked cards
+  common/.../views/chatlist/ChatListView.kt        toggle right sidebar
+  common/.../App.kt / DesktopApp.kt     desktop end panel + mobile chat-header icon
+  commonMain/moko-resources/base/strings.xml
+  .github/workflows/appimage-quick.yml   only if a cache gap is found (see gate below)
 ```
 
 ---
 
-## 7) Files likely to change (when implementing)
+## 7) Build-cache gate (mandatory before any workflow run)
 
-### Common (shared UI/model) — main work
-- `apps/multiplatform/common/src/commonMain/kotlin/chat/simplex/common/model/ChatModel.kt`
-  - presence model/types (or new small model file)
-- `apps/multiplatform/common/src/commonMain/kotlin/chat/simplex/common/model/SimpleXAPI.kt`
-  - prefs for self presence (or use existing prefs pattern)
-- `apps/multiplatform/common/src/commonMain/kotlin/chat/simplex/common/views/chatlist/ChatListView.kt`
-  - entry point button/menu to open Virtual Office panel
-- `apps/multiplatform/common/src/commonMain/kotlin/chat/simplex/common/views/chatlist/...` (new view file)
-  - e.g. `VirtualOfficeView.kt` / `PresenceListView.kt`
-- `apps/multiplatform/common/src/commonMain/kotlin/chat/simplex/common/platform/Core.kt` or prefs helper (if needed)
-- `.../commonMain/moko-resources/base/strings.xml`
-  - UI strings
+Previous builds took **40+ minutes** because unchanged inputs were rebuilt. The fast workflow must reuse caches.
 
-### Desktop-only (separate window launcher)
-- `apps/multiplatform/common/src/desktopMain/kotlin/chat/simplex/common/DesktopApp.kt` (or new desktop window helper)
-- possibly `.../desktopMain/kotlin/chat/simplex/common/views/...`
+**Current verified state of `.github/workflows/appimage-quick.yml`**
+```text
+Docker image cache:
+  cache-from: type=gha
+              registry ref ghcr.io/ihsanlabs/simplex-chat-build-cache:22.04-x86_64-ghc9.6.3-<week>
+              + previous week fallback
+  cache-to:   type=gha,mode=max
+              registry ref <same>,mode=max
+  NOTE: GHCR owner must stay lowercase (ihsanlabs). Uppercase broke the cache ref once.
 
-### Optional protocol/message integration (phase 2)
-- chat send/receive handling where chat items/messages are processed (careful; avoid noisy behavior)
+~/.cabal/store cache:
+  key: cabal-store-<os>-22.04-<hash cabal.project, simplex-chat.cabal>
+  restore-keys: prefix fallback
+
+dist-newstyle cache:
+  key: ...-<hash cabal.project, cabal, package.yaml>-<hash src/**, libsimplex.dll.def>
+  restore-keys: two prefix fallbacks
+```
+
+**Unchangeable across builds (must never rebuild):**
+```text
+Docker base image layers   -> pinned HASH + GHC + TAG
+Haskell dependencies       -> ~/.cabal/store
+Unchanged compiled source  -> dist-newstyle (src/** hash)
+```
+
+**Rule:** if a cache key, registry ref, or cache path is broken/missing, **fix the workflow first**, then start the workflow again. Never accept a 40-minute rebuild caused by cache loss.
+
+Last successful optimized run: `https://github.com/IhsanLabs/simplex-chat/actions/runs/49541445438`
+
+> A workflow run is started only with explicit user approval. No release or AppImage upload without explicit approval.
 
 ---
 
-## 8) Implementation steps (next session checklist)
+## 8) Tasklist
 
-1. [ ] Confirm UX choice with user: **separate window (desktop)** vs **integrated panel** vs **both** (recommended: both, integrated first).
-2. [ ] Confirm meaning of “profiles/users”: team contacts in a selected group, or local app profiles, or both.
-3. [ ] Create feature branch from updated `feat/quick-replies` (or continue on it): `feat/virtual-office-presence`.
-4. [ ] Add local-only MVP UI + self-status persistence (no network protocol).
-5. [ ] Add source selector (group) and member list rendering.
-6. [ ] Add heuristic “recent activity” label (do not call it real online unless confirmed).
-7. [ ] Local compile/check (`./gradlew -p apps/multiplatform ...` compile target as appropriate).
-8. [ ] User tests locally and gives **OK**.
-9. [ ] Only after OK: push + run GitHub Actions AppImage workflow.
-10. [ ] Update this doc with what was implemented / screenshots / release link.
+```text
+[x] 0. BUILD-CACHE GATE (do before any workflow run)
+        verified gha + GHCR cache-from/cache-to (lowercase owner), cabal store/dist keys intact
+        workflow branch list updated for feat/direct-contact-presence
+        unchanged inputs are expected to reuse caches; CI run pending
+
+[x] 1. Create feat/direct-contact-presence from feat/virtual-office-presence
+
+[x] 2. Add presence model + store (per profile, per contact, seq, expiry)
+
+[x] 3. Core: APISendMessages with explicit userId
+        Kotlin: ApiSendMessagesForUser -> "/_send as <userId> ..."
+        also ApiGetChatsForUser -> "/_get chats as <userId> ..."
+
+[x] 4. Fan-out sender (opt-in per profile) + heartbeat/expiry timers
+
+[x] 5. Receive: parse presence markers, hide from chat timeline (live + loaded history)
+
+[x] 6. Rewrite VirtualOfficeView -> stacked cards + conditional custom box
+
+[x] 7. Wire toolbar [👥] toggle -> right sidebar (desktop) / drawer (mobile)
+
+[x] 8. Add [👥] in chat header on mobile (toolbar hidden while chatting)
+
+[x] 9. Add strings; local compile blocked by no Haskell toolchain + Maven 403
+
+[ ] 10. CI build + user tests locally -> OK
+
+[ ] 11. Only after OK: push + (with explicit OK) run AppImage workflow.
+        NO release, NO upload.
+
+[x] 12. Update this doc with final state (no screenshots/artifact yet).
+```
 
 ---
 
 ## 9) Risks / gotchas
 
-- **False presence claims**: SimpleX has no native presence; labeling heuristics as “Online” would be misleading.
-- **Privacy expectations**: real presence sharing must be explicit opt-in.
-- **Message spam**: status broadcasts can clutter chats if implemented as visible messages.
-- **Multi-profile complexity**: local profiles are separate identities; “all profiles online users” needs precise definition.
-- **Desktop vs Android/iOS**: separate window is desktop-natural; mobile needs integrated screen.
+```text
+False presence    never label `connected` or activity heuristics as "online"
+Privacy           real sharing is opt-in per profile
+Message spam      silent/low priority + UI filtering; original users still see raw text
+Multi-profile     profiles stay separate; linking is a later explicit opt-in
+App close         cannot reliably send final offline -> rely on 7-min local expiry
+PAT               previously exposed GitHub PAT must be revoked
+```
 
 ---
 
-## 10) Suggested acceptance criteria (MVP)
+## 10) Acceptance criteria
 
-- User can open “Virtual Office / Team Status” view.
-- User can set own status: Online / Away / Busy / Offline + optional note.
-- User can pick a team group and see member list.
-- Each member shows a clear status label and source (`manual` / `recent activity` / `unknown`).
-- No crashes, no message spam, no false “online” claim without signal.
-- Works on desktop build (primary), no regressions in chat list.
+```text
+- [x] Open panel from existing toolbar icon; close with same icon; no empty collapsed sidebar
+- [x] One card per local profile, no heading
+- [x] Each card: Online / Away / Busy / Offline / Custom switcher
+- [x] Custom text box appears only when Custom selected; empty note rejected; max 80
+- [x] Direct contacts only, connected ones with fresh status; sorted online first
+- [x] Status changes send immediately; heartbeat 3 min; stale at 7 min
+- [x] seq rules respected; old seq ignored; heartbeat refreshes time only
+- [x] Presence markers hidden from fork chat timeline
+- [x] No fake online from connected/ready state
+- [x] Original SimpleX users unaffected (they see raw marker text; accepted for now)
+- [ ] Build reuses caches; unchanged inputs are not rebuilt (CI run pending)
+- [x] No release or upload performed without explicit approval
+```

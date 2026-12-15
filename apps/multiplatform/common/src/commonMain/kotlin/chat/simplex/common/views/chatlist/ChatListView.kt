@@ -596,8 +596,22 @@ private fun ChatListToolbar(userPickerState: MutableStateFlow<AnimatedViewState>
 
     barButtons.add {
       IconButton(onClick = {
-        ModalManager.start.showModalCloseable { _ ->
-          VirtualOfficeView()
+        if (appPlatform.isDesktop) {
+          if (ModalManager.end.hasModalOpen(ModalViewId.VIRTUAL_OFFICE)) {
+            ModalManager.end.closeModals()
+          } else {
+            ModalManager.end.showModal(id = ModalViewId.VIRTUAL_OFFICE, showClose = false) {
+              VirtualOfficeView()
+            }
+          }
+        } else {
+          if (ModalManager.start.isTopModalOpen(ModalViewId.VIRTUAL_OFFICE)) {
+            ModalManager.start.closeModal()
+          } else {
+            ModalManager.start.showModal(id = ModalViewId.VIRTUAL_OFFICE) {
+              VirtualOfficeView()
+            }
+          }
         }
       }) {
         Icon(

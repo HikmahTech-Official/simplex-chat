@@ -298,6 +298,7 @@ class AppPreferences {
 
   val virtualOfficeMyStatus: SharedPreference<String?> = mkStrPreference(SHARED_PREFS_VIRTUAL_OFFICE_MY_STATUS, "online")
   val virtualOfficeMyNote: SharedPreference<String?> = mkStrPreference(SHARED_PREFS_VIRTUAL_OFFICE_MY_NOTE, "")
+  val virtualOfficePresenceState: SharedPreference<String?> = mkStrPreference(SHARED_PREFS_VIRTUAL_OFFICE_PRESENCE_STATE, "")
   val virtualOfficeTeamGroupId: SharedPreference<Long?> = SharedPreference(
     get = fun(): Long? {
       val raw = settings.getString(SHARED_PREFS_VIRTUAL_OFFICE_TEAM_GROUP_ID, "")
@@ -573,6 +574,7 @@ class AppPreferences {
     private const val SHARED_PREFS_SAVED_QUICK_REPLIES = "SavedQuickReplies"
     private const val SHARED_PREFS_VIRTUAL_OFFICE_MY_STATUS = "VirtualOfficeMyStatus"
     private const val SHARED_PREFS_VIRTUAL_OFFICE_MY_NOTE = "VirtualOfficeMyNote"
+    private const val SHARED_PREFS_VIRTUAL_OFFICE_PRESENCE_STATE = "VirtualOfficePresenceState"
     private const val SHARED_PREFS_VIRTUAL_OFFICE_TEAM_GROUP_ID = "VirtualOfficeTeamGroupId"
 
     private const val SHARED_PREFS_IOS_CALL_KIT_ENABLED = "iOSCallKitEnabled"
@@ -780,6 +782,7 @@ object ChatController {
         Log.d(TAG, "startChat: running")
       }
       apiStartChat()
+      VirtualOfficePresenceManager.start()
       appPrefs.chatStopped.set(false)
       withLongRunningApi { BadgeStore.presentUnfinished() }
       if (appPrefs.shouldDeleteDatabaseBackups.get()) {
@@ -1246,7 +1249,10 @@ object ChatController {
   suspend fun apiGetChats(rh: Long?): List<Chat> {
     val userId = kotlin.runCatching { currentUserId("apiGetChats") }.getOrElse { return emptyList() }
     val r = sendCmd(rh, CC.ApiGetChats(userId))
-    if (r is API.Result && r.res is CR.ApiChats) return if (rh == null) r.res.chats else r.res.chats.map { it.copy(remoteHostId = rh) }
+    if (r is API.Result && r.res is CR.ApiChats) {
+      val chats = if (rh == null) r.res.chats else r.res.chats.map { it.copy(remoteHostId = rh) }
+      return chats.map(::hidePresenceMarkers)
+    }
     Log.e(TAG, "failed getting the list of chats: ${r.responseType} ${r.details}")
     AlertManager.shared.showAlertMsg(generalGetString(MR.strings.failed_to_parse_chats_title), generalGetString(MR.strings.contact_developers))
     return emptyList()
@@ -1263,7 +1269,10 @@ object ChatController {
 
   suspend fun apiGetChat(rh: Long?, type: ChatType, id: Long, scope: GroupChatScope?, contentTag: MsgContentTag? = null, pagination: ChatPagination, search: String = ""): Pair<Chat, NavigationInfo>? {
     val r = sendCmd(rh, CC.ApiGetChat(type, id, scope, contentTag, pagination, search))
-    if (r is API.Result && r.res is CR.ApiChat) return if (rh == null) r.res.chat to r.res.navInfo else r.res.chat.copy(remoteHostId = rh) to r.res.navInfo
+    if (r is API.Result && r.res is CR.ApiChat) {
+      val chat = if (rh == null) r.res.chat else r.res.chat.copy(remoteHostId = rh)
+      return hidePresenceMarkers(chat) to r.res.navInfo
+    }
     Log.e(TAG, "apiGetChat bad response: ${r.responseType} ${r.details}")
     val e = (r as? API.Error)?.err
     if (pagination is ChatPagination.Around && e is ChatError.ChatErrorStore && e.storeError is StoreError.ChatItemNotFound) {
@@ -1307,6 +1316,17 @@ object ChatController {
   suspend fun apiSendMessages(rh: Long?, type: ChatType, id: Long, scope: GroupChatScope?, sendAsGroup: Boolean = false, live: Boolean = false, ttl: Int? = null, sign: Boolean = false, composedMessages: List<ComposedMessage>): List<AChatItem>? {
     val cmd = CC.ApiSendMessages(type, id, scope, sendAsGroup, live, ttl, sign, composedMessages)
     return processSendMessageCmd(rh, cmd)
+  }
+
+  suspend fun apiGetChatsForUser(rh: Long?, userId: Long): List<Chat> {
+    val r = sendCmd(rh, CC.ApiGetChatsForUser(userId), log = false)
+    return if (r is API.Result && r.res is CR.ApiChats) r.res.chats else emptyList()
+  }
+
+  suspend fun apiSendMessagesForUser(rh: Long?, userId: Long, type: ChatType, id: Long, scope: GroupChatScope?, sendAsGroup: Boolean = false, live: Boolean = false, ttl: Int? = null, sign: Boolean = false, composedMessages: List<ComposedMessage>): List<AChatItem>? {
+    val cmd = CC.ApiSendMessagesForUser(userId, type, id, scope, sendAsGroup, live, ttl, sign, composedMessages)
+    val r = sendCmd(rh, cmd, log = false)
+    return if (r is API.Result && r.res is CR.NewChatItems) r.res.chatItems else null
   }
 
   private suspend fun processSendMessageCmd(rh: Long?, cmd: CC): List<AChatItem>? {
@@ -3039,6 +3059,21 @@ object ChatController {
     AlertManager.shared.showAlertMsg(title, errMsg)
   }
 
+  private fun isPresenceMarker(cItem: ChatItem): Boolean {
+    val text = cItem.content.msgContent?.text ?: return false
+    return PresenceSignal.fromMessage(text) != null
+  }
+
+  private fun hidePresenceMarkers(chat: Chat): Chat =
+    if (chat.chatInfo is ChatInfo.Direct) chat.copy(chatItems = chat.chatItems.filterNot(::isPresenceMarker)) else chat
+
+  private fun presenceFromChatItem(rhId: Long?, recipientUserId: Long, cInfo: ChatInfo, cItem: ChatItem): Pair<Long, PresenceSignal>? {
+    if (rhId != null || cInfo !is ChatInfo.Direct || cItem.chatDir.sent) return null
+    val text = cItem.content.msgContent?.text ?: return null
+    val signal = PresenceSignal.fromMessage(text) ?: return null
+    return cInfo.contact.contactId to signal
+  }
+
   // Spec: spec/api.md#processReceivedMsg
   internal suspend fun processReceivedMsg(msg: API) {
     lastMsgReceivedTimestamp = System.currentTimeMillis()
@@ -3174,6 +3209,11 @@ object ChatController {
         r.chatItems.forEach { chatItem ->
           val cInfo = chatItem.chatInfo
           val cItem = chatItem.chatItem
+          val presence = presenceFromChatItem(rhId, r.user.userId, cInfo, cItem)
+          if (presence != null) {
+            VirtualOfficePresenceStore.recordReceived(r.user.userId, presence.first, presence.second)
+            return@forEach
+          }
           if (active(r.user)) {
             withContext(Dispatchers.Main) {
               chatModel.chatsContext.addChatItem(rhId, cInfo, cItem)
@@ -4145,10 +4185,12 @@ sealed class CC {
   class ApiGetSettings(val settings: AppSettings): CC()
   class ApiGetChatTags(val userId: Long): CC()
   class ApiGetChats(val userId: Long): CC()
+  class ApiGetChatsForUser(val userId: Long): CC()
   class ApiGetChat(val type: ChatType, val id: Long, val scope: GroupChatScope?, val contentTag: MsgContentTag?, val pagination: ChatPagination, val search: String = ""): CC()
   class ApiGetChatContentTypes(val type: ChatType, val id: Long, val scope: GroupChatScope?): CC()
   class ApiGetChatItemInfo(val type: ChatType, val id: Long, val scope: GroupChatScope?, val itemId: Long): CC()
   class ApiSendMessages(val type: ChatType, val id: Long, val scope: GroupChatScope?, val sendAsGroup: Boolean, val live: Boolean, val ttl: Int?, val sign: Boolean, val composedMessages: List<ComposedMessage>): CC()
+  class ApiSendMessagesForUser(val userId: Long, val type: ChatType, val id: Long, val scope: GroupChatScope?, val sendAsGroup: Boolean, val live: Boolean, val ttl: Int?, val sign: Boolean, val composedMessages: List<ComposedMessage>): CC()
   class ApiCreateChatTag(val tag: ChatTagData): CC()
   class ApiSetChatTags(val type: ChatType, val id: Long, val tagIds: List<Long>): CC()
   class ApiDeleteChatTag(val tagId: Long): CC()
@@ -4343,6 +4385,7 @@ sealed class CC {
     is ApiGetSettings -> "/_get app settings ${json.encodeToString(settings)}"
     is ApiGetChatTags -> "/_get tags $userId"
     is ApiGetChats -> "/_get chats $userId pcc=on"
+    is ApiGetChatsForUser -> "/_get chats as $userId pcc=on"
     is ApiGetChat -> {
       val tag = if (contentTag == null) {
         ""
@@ -4357,6 +4400,11 @@ sealed class CC {
       val msgs = json.encodeToString(composedMessages)
       val ttlStr = if (ttl != null) "$ttl" else "default"
       "/_send ${chatRef(type, id, scope)}${if (sendAsGroup) "(as_group=on)" else ""} live=${onOff(live)} ttl=${ttlStr} sign=${onOff(sign)} json $msgs"
+    }
+    is ApiSendMessagesForUser -> {
+      val msgs = json.encodeToString(composedMessages)
+      val ttlStr = if (ttl != null) "$ttl" else "default"
+      "/_send as $userId ${chatRef(type, id, scope)}${if (sendAsGroup) "(as_group=on)" else ""} live=${onOff(live)} ttl=${ttlStr} sign=${onOff(sign)} json $msgs"
     }
     is ApiCreateChatTag -> "/_create tag ${json.encodeToString(tag)}"
     is ApiSetChatTags -> "/_tags ${chatRef(type, id, scope = null)} ${tagIds.joinToString(",")}"
@@ -4562,10 +4610,12 @@ sealed class CC {
     is ApiGetSettings -> "apiGetSettings"
     is ApiGetChatTags -> "apiGetChatTags"
     is ApiGetChats -> "apiGetChats"
+    is ApiGetChatsForUser -> "apiGetChatsForUser"
     is ApiGetChat -> "apiGetChat"
     is ApiGetChatContentTypes -> "apiGetChatContentTypes"
     is ApiGetChatItemInfo -> "apiGetChatItemInfo"
     is ApiSendMessages -> "apiSendMessages"
+    is ApiSendMessagesForUser -> "apiSendMessagesForUser"
     is ApiCreateChatTag -> "apiCreateChatTag"
     is ApiSetChatTags -> "apiSetChatTags"
     is ApiDeleteChatTag -> "apiDeleteChatTag"
