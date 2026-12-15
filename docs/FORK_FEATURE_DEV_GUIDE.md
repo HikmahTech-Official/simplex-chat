@@ -163,13 +163,19 @@ Catches most UI mistakes in minutes.
 ```text
 [ ] Identify scope (UI-only vs core change)
 [ ] Make smallest possible patch
-[ ] Quick local compile/check
-[ ] Push branch
+[ ] Quick local compile/check (do this before any CI/AppImage build)
+[ ] Test locally (run and verify the feature flow yourself)
+[ ] Ask user to confirm: "local test looks okay?" (get explicit OK before deploy)
+[ ] Only after user OK: push branch
 [ ] Run appimage-quick workflow
-[ ] Download AppImage artifact and test
+[ ] Download AppImage artifact and test again
 [ ] If fail: fix by failed step, rerun
 [ ] Only after success: consider full release builds
 ```
+
+### Mandatory rule (learned from quick-replies)
+- **Do not blindly deploy to AppImage/CI before local testing.**
+- **Do not trigger AppImage/release builds until the user confirms local test is OK.**
 
 ---
 
