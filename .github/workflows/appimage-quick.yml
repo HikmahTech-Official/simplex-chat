@@ -10,7 +10,7 @@ permissions:
   packages: write
 
 env:
-  image_cache: ghcr.io/${{ github.repository_owner }}/simplex-chat-build-cache:22.04-x86_64-ghc9.6.3
+  image_cache: ghcr.io/ihsanlabs/simplex-chat-build-cache:22.04-x86_64-ghc9.6.3
 
 jobs:
   appimage:
