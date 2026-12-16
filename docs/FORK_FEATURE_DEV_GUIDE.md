@@ -83,8 +83,16 @@ systemProp.jdk.http.auth.proxying.disabledSchemes=
 cd apps/multiplatform
 DISPLAY=:0.0 ./gradlew :desktop:run
 ```
-Timing: ~3–6 min on a branch with changed Kotlin (full recompile), ~1–2 min with a warm cache.
-Dependencies are already cached; downloads happen only for new artifacts.
+Timing (agent can quote this to the user):
+
+| Situation | Local `:desktop:run` | Notes |
+|---|---|---|
+| Dependencies already cached | ~0 sec download | Downloads only for new artifacts |
+| Same branch re-run (warm cache) | ~1–2 min | Tasks `UP-TO-DATE` |
+| New branch, Kotlin/UI changed | ~3–6 min | Full Kotlin recompile |
+| Haskell/core changed, libs missing | 25+ min | Native lib rebuild required |
+
+AppImage CI: ~20–45 min with warm caches; 60+ min cold.
 
 ### 2.3 Verify
 - Window titled `SimpleX` appears; inspect the feature UI (screenshot + OCR if images can't be viewed).
