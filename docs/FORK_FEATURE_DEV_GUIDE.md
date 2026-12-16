@@ -178,6 +178,11 @@ After (optimized appimage-quick.yml)
    - dist-newstyle (actions/cache)
    - key includes cabal/project hashes + Haskell source/def hashes
    - restore-keys allow fallback
+
+4) Built native Linux lib (biggest win for UI-only changes)
+   - apps/multiplatform/common/src/commonMain/cpp/desktop/libs/linux-x86_64 (actions/cache)
+   - exact key on Haskell inputs + build script
+   - when cache hits, "Build lib" is skipped (no 25-min cabal build/link)
 ```
 
 ### Notes / caveats

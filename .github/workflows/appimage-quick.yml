@@ -94,6 +94,13 @@ jobs:
             dist-linux-x86_64-ghc9.6.3-${{ hashFiles('cabal.project', 'simplex-chat.cabal', 'package.yaml') }}-
             dist-linux-x86_64-ghc9.6.3-
 
+      - name: Cache built Linux lib (skip Build lib when unchanged)
+        id: cache-lib
+        uses: actions/cache@v4
+        with:
+          path: apps/multiplatform/common/src/commonMain/cpp/desktop/libs/linux-x86_64
+          key: simplex-lib-linux-x86_64-ghc9.6.3-${{ hashFiles('cabal.project', 'simplex-chat.cabal', 'package.yaml', 'src/**', 'libsimplex.dll.def', 'scripts/desktop/build-lib-linux.sh') }}
+
       - name: Prepare cabal.project.local
         run: |
           cat > cabal.project.local << 'EOF'
@@ -106,6 +113,7 @@ jobs:
         run: docker exec -t builder sh -c 'cd /project && cabal update'
 
       - name: Build lib
+        if: steps.cache-lib.outputs.cache-hit != 'true'
         run: |
           docker exec -t builder sh -c 'cd /project && mkdir -p apps/multiplatform/common/src/commonMain/cpp/desktop/libs/linux-x86_64'
           docker exec -t builder sh -c 'cd /project && DIST_DIR=dist-newstyle SKIP_VLC=1 ./scripts/desktop/build-lib-linux.sh'
