@@ -2,8 +2,6 @@ name: appimage-quick
 
 on:
   workflow_dispatch:
-  push:
-    branches: [feat/quick-replies, feat/virtual-office-presence, feat/direct-contact-presence]
 
 permissions:
   contents: read

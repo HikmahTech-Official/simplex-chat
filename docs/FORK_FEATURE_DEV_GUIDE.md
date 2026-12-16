@@ -76,14 +76,14 @@ It builds a Linux x86_64 AppImage and uploads an artifact:
 - Artifact name: `simplex-desktop-x86_64-AppImage`
 
 ### Trigger
-- Push to `feat/quick-replies`, `feat/virtual-office-presence`, or `feat/direct-contact-presence` (or add the new feature branch to workflow `on.push.branches`), **or**
-- Run manually from GitHub Actions (`workflow_dispatch`)
+- **Manual only** (`workflow_dispatch`) — this is intentional to avoid accidental/duplicate builds.
+- Run it from GitHub Actions: `Actions -> appimage-quick -> Run workflow`, pick the branch.
+- Or trigger via API (see section 5).
 
-**Important (avoid duplicate runs / wasted CI):**
-- Pick **ONE** trigger method.
-- If the branch is already in `on.push.branches`: **just push** (auto-runs). Do **NOT** also call the `workflow_dispatch` API.
-- Use `workflow_dispatch` only when the branch is **not** in `on.push.branches`, or when you need to rerun without a new commit.
-- After pushing, check recent runs before dispatching manually.
+**Important (avoid wasted CI):**
+- **No build runs on `git push`** (push trigger is disabled).
+- Trigger **one** run per test (do not dispatch the same ref/commit twice).
+- Before dispatching, check recent runs to make sure one is not already in progress for the same commit.
 
 ### Download
 GitHub Actions run page -> **Artifacts** -> `simplex-desktop-x86_64-AppImage`
@@ -100,10 +100,10 @@ Sometimes this environment has no GitHub credentials. Use a PAT **only locally**
 # Store in shell env locally (do NOT commit, do NOT paste in issues/chat logs)
 export GH_TOKEN="<YOUR_FRESH_GITHUB_PAT>"
 
-# Push branch (this ALONE triggers the workflow for branches listed in on.push.branches)
+# Push branch (does NOT trigger appimage-quick.yml)
 git push https://IhsanLabs:${GH_TOKEN}@github.com/IhsanLabs/simplex-chat.git <branch-name>
 
-# ONLY if the branch is NOT in on.push.branches, trigger manually:
+# Trigger quick AppImage workflow manually (one run)
 curl -sS -X POST \
   -H "Authorization: Bearer ${GH_TOKEN}" \
   -H "Accept: application/vnd.github+json" \
@@ -199,7 +199,7 @@ After (optimized appimage-quick.yml)
 [ ] Test locally (run and verify the feature flow yourself)
 [ ] Ask user to confirm: "local test looks okay?" (get explicit OK before deploy)
 [ ] Only after user OK: push branch
-[ ] Run appimage-quick workflow ONCE (push auto-trigger OR manual dispatch, never both)
+[ ] Trigger appimage-quick workflow ONCE manually (workflow_dispatch)
 [ ] Confirm only 1 run is active for the commit; cancel duplicate if accidental
 [ ] Download AppImage artifact and test again
 [ ] If fail: fix by failed step, rerun (one run only)
@@ -212,7 +212,7 @@ After (optimized appimage-quick.yml)
 - **Do not trigger AppImage/release builds until the user confirms local test is OK.**
 - **Do not create a GitHub Release unless the user asks. Always ask first.**
 - **Use a separate branch per feature** (e.g. `feat/quick-replies`, `feat/virtual-office-presence`).
-- **Never double-trigger the same build.** For a branch listed in `appimage-quick.yml` `on.push.branches`, `git push` is enough. Do not also send `workflow_dispatch` for the same ref/commit. If two runs start, cancel the duplicate.
+- **Never trigger duplicate builds.** AppImage builds are manual only (`workflow_dispatch`). Push does not start a build; dispatch one run per test and do not dispatch the same ref/commit twice.
 
 ---
 
