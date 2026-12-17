@@ -52,16 +52,17 @@ git submodule update --init --recursive apps/multiplatform/external/nanohttpd/up
 git -C apps/multiplatform/external/nanohttpd/upstream reset --hard HEAD
 ```
 
-**Minimal Android SDK stub** (Gradle configures `:android` even for desktop builds):
+**Minimal Android SDK stub** (Gradle configures `:android` even for desktop builds; use a persistent path so it survives reboot):
 ```bash
-mkdir -p /tmp/fake-android-sdk/platforms/android-36
+SDK="$HOME/.local/share/fake-android-sdk"
+mkdir -p "$SDK/platforms/android-36"
 for v in 23.1.7779620 27.0.12077973; do
-  mkdir -p /tmp/fake-android-sdk/ndk/$v
-  printf 'Pkg.Desc = Android NDK\nPkg.Revision = %s\n' "$v" > /tmp/fake-android-sdk/ndk/$v/source.properties
+  mkdir -p "$SDK/ndk/$v"
+  printf 'Pkg.Desc = Android NDK\nPkg.Revision = %s\n' "$v" > "$SDK/ndk/$v/source.properties"
 done
 cd apps/multiplatform
 cp -n local.properties.example local.properties
-printf '\nsdk.dir=/tmp/fake-android-sdk\n' >> local.properties
+printf '\nsdk.dir=%s\n' "$SDK" >> local.properties
 ```
 
 **Proxy** (only if downloads are blocked; keep in `~/.gradle/gradle.properties`, outside the repo):
@@ -102,11 +103,26 @@ AppImage CI: ~20–45 min with warm caches; 60+ min cold.
 ### 2.4 Fixes for common failures
 | Error | Fix |
 |---|---|
-| `SDK location not found` | Add `sdk.dir=/tmp/fake-android-sdk` to `local.properties` |
-| `NDK not configured` | Create the two NDK dirs with `source.properties` above |
+| `SDK location not found` / `Directory does not exist` | Fake SDK missing (common after VM reboot: `/tmp` wiped). Recreate persistent stub + repoint `local.properties` (below). |
+| `NDK not configured` | Same as above — NDK stubs live inside the fake SDK. |
 | `nanohttpd sources are missing` | `git -C .../nanohttpd/upstream reset --hard HEAD` |
 | `HeadlessException` | Install full `openjdk-21-jre` and set `DISPLAY` |
 | `Could not find ...jar` | Configure proxy in `~/.gradle/gradle.properties`; clear stale Gradle cache if needed |
+
+**After VM reboot (fix I used):** `/tmp/fake-android-sdk` disappeared, so Gradle failed with `SDK location not found`. Recreated at a persistent path and repointed `local.properties`:
+```bash
+SDK="$HOME/.local/share/fake-android-sdk"
+mkdir -p "$SDK/platforms/android-36"
+for v in 23.1.7779620 27.0.12077973; do
+  mkdir -p "$SDK/ndk/$v"
+  printf 'Pkg.Desc = Android NDK\nPkg.Revision = %s\n' "$v" > "$SDK/ndk/$v/source.properties
+done
+cd apps/multiplatform
+grep -q '^sdk.dir=' local.properties \
+  && sed -i "s|^sdk.dir=.*|sdk.dir=$SDK|" local.properties \
+  || printf '\nsdk.dir=%s\n' "$SDK" >> local.properties
+```
+(`local.properties` is local-only, not committed.)
 
 ## 3. CI AppImage (only after user confirms local test)
 - Workflow: `.github/workflows/appimage-quick.yml` — `workflow_dispatch` only; push does not trigger it.
